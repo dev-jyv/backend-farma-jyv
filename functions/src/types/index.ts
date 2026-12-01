@@ -2495,3 +2495,41 @@ export interface HolidayCalendar {
     /** `false` = no hay documento: son los días LFT calculados, sin escribir. */
     persisted: boolean;
 }
+
+/* ── Quincena de nómina (SPEC 69) ──────────────────────────────────────── */
+
+export type PayrollDayStatus = 'absent' | 'worked';
+
+export interface PayrollDayOverride {
+    status: PayrollDayStatus;
+    note: string | null;
+    by: string;
+    byLabel: string;
+    at: Timestamp;
+}
+
+export type PayrollAdjustmentKind = 'bonus' | 'deduction' | 'advance';
+
+export interface PayrollAdjustment {
+    id: string;
+    kind: PayrollAdjustmentKind;
+    concept: string;
+    /** Positivo; el signo sale de `kind` (el bono suma, descuento y anticipo restan). */
+    amount: number;
+    note: string | null;
+    by: string;
+    byLabel: string;
+    at: Timestamp;
+}
+
+/** `payrollPeriods/{memberId}_{startYmd}`: excepciones y ajustes; nace con la primera. */
+export interface PayrollPeriodDoc {
+    memberId: string;
+    startYmd: string;
+    endYmd: string;
+    status: 'open' | 'paid';
+    dayOverrides: Record<string, PayrollDayOverride>;
+    adjustments: PayrollAdjustment[];
+    activePaymentId: string | null;
+    updatedAt: Timestamp;
+}

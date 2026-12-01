@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isoDate, money } from './common';
+import { isoDate, money, positiveMoney } from './common';
 
 /**
  * Nómina quincenal (SPEC 68). Las reglas cruzadas (tipo ↔ doctor ↔ pago variable)
@@ -170,4 +170,37 @@ export const holidayCalendarSchema = z
 
 export const holidayYearParamSchema = z.object({
     year: z.coerce.number().int().min(2000, 'Año inválido').max(2100, 'Año inválido'),
+});
+
+/* ── Quincena (SPEC 69) ───────────────────────────────────────────────── */
+
+export const payrollMemberParamSchema = z.object({ memberId: z.string().trim().min(1) });
+
+export const payrollPeriodQuerySchema = z.object({ anchor: isoDate.optional() });
+
+export const payrollPeriodParamSchema = z.object({
+    memberId: z.string().trim().min(1),
+    startYmd: isoDate,
+});
+
+export const payrollDayParamSchema = payrollPeriodParamSchema.extend({ date: isoDate });
+
+export const payrollAdjustmentParamSchema = payrollPeriodParamSchema.extend({
+    id: z.string().trim().min(1),
+});
+
+const optionalNote = z.string().trim().max(300).nullable().optional();
+
+export const payrollDayOverrideSchema = z.object({
+    /** `null` quita la excepción. */
+    status: z.enum(['absent', 'worked']).nullable(),
+    note: optionalNote,
+});
+
+export const payrollAdjustmentSchema = z.object({
+    kind: z.enum(['bonus', 'deduction', 'advance']),
+    concept: z.string().trim().min(1, 'El concepto es obligatorio')
+        .max(120, 'El concepto no puede superar 120 caracteres'),
+    amount: positiveMoney,
+    note: optionalNote,
 });

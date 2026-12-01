@@ -65,8 +65,11 @@ const firstOfMonth = (ymd: string, monthDelta = 0): string => {
     return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}-01`;
 };
 
-/** Quincena que contiene `ymd` (1–15 o 16–fin de mes), desplazada `delta` quincenas. */
-const fortnightStart = (ymd: string, delta = 0): string => {
+/**
+ * Quincena que contiene `ymd` (1–15 o 16–fin de mes), desplazada `delta` quincenas.
+ * La nómina (SPEC 69) la reutiliza: las quincenas tienen que ser las mismas.
+ */
+export const fortnightStart = (ymd: string, delta = 0): string => {
     const index = Number(ymd.slice(8, 10)) <= 15 ? 0 : 1;
     const total = index + delta;
     const month = firstOfMonth(ymd, Math.floor(total / 2));
@@ -82,7 +85,7 @@ const periodStart = (period: SummaryPeriod, ymd: string, delta = 0): string => {
 const daysBetween =(fromYmd: string, toYmd: string): number =>
     Math.round((Date.parse(toYmd) - Date.parse(fromYmd)) / (24 * 60 * 60 * 1000));
 
-const windowOf = (startYmd: string, endExclusiveYmd: string): PeriodWindow => ({
+export const windowOf = (startYmd: string, endExclusiveYmd: string): PeriodWindow => ({
     startYmd,
     endYmd: addDaysYmd(endExclusiveYmd, -1),
     days: daysBetween(startYmd, endExclusiveYmd),

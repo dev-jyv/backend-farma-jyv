@@ -40,6 +40,7 @@ Contexto persistente del proyecto **FarmaJyV Backend** para retomar trabajo ráp
 | `unreconciledSales` | Ventas cobradas en caja que el servidor no pudo registrar (SPEC 53). **Id `<deviceId\|cashierId>:<localId>`** escrito con `create` (reenvío = devuelve el existente; docs viejos con id = `localId` se siguen leyendo y resolviendo), `deviceId`, `payload` (el `CreateSalePayload`), `resolvedAt`/`resolvedBy`, `resolution` `register`/`discard`, `resolutionReason`, `resolvedSaleId`. Solo API |
 | `posCommands` | Comandos remotos admin → caja (`retrySale`/`retryCashSession`/`retryProduct`/`sendSaleToUnreconciled`), `status` `pending`→`done`/`failed`, `completedBy`. Solo API |
 | `payrollMembers` | Integrantes de nómina (SPEC 68): `kind` `doctor` (+ `serviceProviderId`, máx. 1 activo por doctor), `payRules` `{ schedule[weekday ISO, start, end, breakMinutes, dailyPay], holidayPolicy.workedMultiplier 1..3 (2) }` o `null`, `variablePay[]` por `type`. Baja lógica, sin borrado |
+| `payrollPeriods` | `{memberId}_{startYmd}` (SPEC 69): `dayOverrides[date]` (`absent`/`worked`, nota, quién), `adjustments[]` (`bonus`/`deduction`/`advance`, importe positivo), `status` `open`/`paid`, `activePaymentId`. Nace con la primera excepción |
 | `holidayCalendars` | Un doc por año (`{YYYY}`), `days[{ date, name, source lft\|manual }]`. Sin doc, `GET` devuelve los días del art. 74 LFT calculados (`utils/holidays.ts`) sin escribir |
 
 ## Endpoints (montados bajo `/v1`, servidos por controllers Nest en `src/modules/`)
@@ -48,6 +49,7 @@ Contexto persistente del proyecto **FarmaJyV Backend** para retomar trabajo ráp
 
 Nómina (`modules/payroll`, área `payroll`, solo admin; el gerente no la hereda — SPEC 68):
 - `GET|POST /v1/payroll-members`, `GET|PATCH /v1/payroll-members/:id` (lista completa sin paginar; desactivar = `isActive: false`).
+- `GET /v1/payroll/:memberId?anchor=` (SPEC 69): quincena completa (1–15 / 16–fin, `fortnightStart` de `business-summary`) con días, festivos, base, pago variable por `type` (`variablePayCalculators`; `serviceCommissions` = misma regla que `/reports/commissions`), ajustes y totales `toDate`/`projected`. `PUT …/periods/:startYmd/days/:date` `{ status: absent|worked|null, note }`, `POST|DELETE …/periods/:startYmd/adjustments[/:id]`; 409 con la quincena pagada.
 - `GET|PUT /v1/holiday-calendars/:year` → `{ year, days, persisted }`; `PUT` guarda la lista completa.
 
 Consultorio (`modules/clinic`, áreas de permiso `patients` / `medicalRecords` / `appointments`):
