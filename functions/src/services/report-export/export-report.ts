@@ -87,7 +87,9 @@ const loadAuthorized = async (input: {
     }
     assertCanExportReport(input.report, input.query, input);
     const now = input.now ?? new Date();
-    const context = { query: input.query, now, roleSlug: input.roleSlug };
+    const context = {
+        query: input.query, now, roleSlug: input.roleSlug, permissions: input.permissions,
+    };
     definition.authorize?.(context);
     const data = await definition.load(context);
     return { definition, data, now };

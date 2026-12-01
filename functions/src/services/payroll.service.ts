@@ -6,6 +6,7 @@ import {
     PayrollDayStatus,
     PayrollMember,
     PayrollMemberKind,
+    PayrollPayment,
     PayrollPeriodDoc,
     isSaleServiceItem,
     saleBusinessAt,
@@ -18,6 +19,7 @@ import * as salesRepo from '../repositories/sales.repository';
 import * as usersRepo from '../repositories/users.repository';
 import * as membersRepo from '../repositories/payroll-members.repository';
 import * as periodsRepo from '../repositories/payroll-periods.repository';
+import * as paymentsRepo from '../repositories/payroll-payments.repository';
 import { fortnightStart, windowOf } from './business-summary.service';
 import { getHolidayCalendar } from './payroll-members.service';
 import { REPORTS_TIME_ZONE } from './sales-reports.service';
@@ -226,7 +228,7 @@ export interface PayrollPeriod {
     };
     total: { toDate: number; projected: number };
     /** Pago activo de la quincena (SPEC 70) o `null`. */
-    payment: unknown | null;
+    payment: PayrollPayment | null;
     /** Con pago activo: `cashToPay` recalculado − el pagado (SPEC 70). */
     driftSincePayment?: number;
 }
@@ -448,6 +450,20 @@ export const calculatePayroll = async (
     };
 };
 
+/**
+ * Importes del pago (SPEC 70), en centavos:
+ * `gross = base.projected + Σ variable + bonos − descuentos`,
+ * `cashToPay = gross − anticipos`, `expenseAmount = gross − Σ variable ya en resultados`.
+ */
+export const payrollAmounts = (calc: PayrollCalculation) => {
+    const { cents } = calc;
+    const gross = cents.baseProjected + cents.variable + cents.bonuses - cents.deductions;
+    const expensed = calc.variableResults
+        .filter((result) => result.alreadyExpensed)
+        .reduce((sum, result) => sum + result.amountCents, 0);
+    return { gross, cashToPay: gross - cents.advances, expenseAmount: gross - expensed };
+};
+
 /** `GET /payroll/:memberId?anchor=`: la quincena completa que contiene `anchor`. */
 export const getPayrollPeriod = async (
     memberId: string,
@@ -456,6 +472,16 @@ export const getPayrollPeriod = async (
     const todayYmd = todayOf(options.todayYmd);
     const window = resolvePayrollWindow(options.anchor ?? todayYmd, todayYmd);
     const calc = await calculatePayroll(memberId, window.startYmd, { todayYmd });
+    const paymentId = calc.periodDoc?.activePaymentId;
+    if (paymentId) {
+        const payment = await paymentsRepo.getPayrollPaymentById(paymentId);
+        if (payment) {
+            calc.period.payment = payment;
+            // Solo informa (SPEC 70, Decisión 2): no crea ajustes ni cambia el pago.
+            calc.period.driftSincePayment =
+                fromCents(payrollAmounts(calc).cashToPay - toCents(payment.cashToPay));
+        }
+    }
     return calc.period;
 };
 

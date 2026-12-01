@@ -1,3 +1,4 @@
+import { RolePermission } from '../../types';
 import { ReportScope } from '../module-reports.service';
 
 /**
@@ -35,12 +36,16 @@ export interface ExportQuery {
     scope?: ReportScope;
     /** Ventana en días de los reportes que miran hacia atrás (sin movimiento). */
     days?: number;
+    /** Pago de nómina del recibo (`recibo-nomina`, SPEC 70). */
+    paymentId?: string;
 }
 
 export interface ExportContext {
     query: ExportQuery;
     now: Date;
     roleSlug: string;
+    /** Para un `authorize` que exige otra área (el recibo de nómina pide `payroll:read`). */
+    permissions?: RolePermission[];
 }
 
 export interface ReportData {

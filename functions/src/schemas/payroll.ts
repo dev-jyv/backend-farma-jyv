@@ -204,3 +204,23 @@ export const payrollAdjustmentSchema = z.object({
     amount: positiveMoney,
     note: optionalNote,
 });
+
+/* ── Pago (SPEC 70) ───────────────────────────────────────────────────── */
+
+export const payrollPaySchema = z.object({
+    /** Lo que mostró la pantalla; si el servidor recalcula otra cosa, 409. */
+    expectedCashToPay: z.number().finite(),
+    /** Turno abierto de cuyo cajón sale el efectivo; `null` = caja sin turno de la rama. */
+    cashSessionId: z.string().trim().min(1).nullable(),
+    note: optionalNote,
+});
+
+export const payrollVoidSchema = z.object({
+    reason: z.string().trim().min(5, 'El motivo debe tener al menos 5 caracteres')
+        .max(300, 'El motivo no puede superar 300 caracteres'),
+});
+
+export const payrollPaymentsQuerySchema = z.object({
+    memberId: z.string().trim().min(1),
+    year: z.coerce.number().int().min(2000).max(2100).optional(),
+});
