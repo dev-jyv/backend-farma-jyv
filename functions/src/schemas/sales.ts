@@ -412,7 +412,7 @@ export const listAuditLogsQuerySchema = z.object({
     entity: z
         .enum([
             'product', 'sale', 'saleReturn', 'cashSession', 'inventoryCount', 'inventoryEntry',
-            'role', 'user',
+            'role', 'user', 'payrollMember', 'holidayCalendar',
         ])
         .optional(),
     entityId: z.string().min(1).optional(),

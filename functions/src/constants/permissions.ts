@@ -24,6 +24,7 @@ export const ALL_PERMISSION_AREAS: PermissionArea[] = [
     'promotions',
     'posHealth',
     'reportDownloads',
+    'payroll',
 ];
 
 export const buildAllWritePermissions = (): RolePermission[] =>
@@ -179,6 +180,9 @@ export const SYSTEM_ROLE_DEFINITIONS: Record<SystemRoleSlug, {
          * `reportDownloads` se excluye (SPEC 45): es el área del contador para
          * descargar ventas y compras. El gerente hoy no exporta reportes, y
          * heredarla en silencio le abriría descargas que nadie le dio.
+         *
+         * `payroll` se excluye (SPEC 68): nómina, cuánto se le paga a cada
+         * quien, exclusivo de administrador.
          */
         permissions: [
             ...buildAllWritePermissions().filter(
@@ -188,7 +192,8 @@ export const SYSTEM_ROLE_DEFINITIONS: Record<SystemRoleSlug, {
                     permission.area !== 'cashSessions' &&
                     permission.area !== 'expenses' &&
                     permission.area !== 'pharmacyServices' &&
-                    permission.area !== 'reportDownloads',
+                    permission.area !== 'reportDownloads' &&
+                    permission.area !== 'payroll',
             ),
             { area: 'pharmacyServices', level: 'read' },
         ],

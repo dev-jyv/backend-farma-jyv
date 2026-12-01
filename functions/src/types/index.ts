@@ -94,7 +94,13 @@ export type PermissionArea =
      * qué `scope` abre esta área (ver `REPORT_DOWNLOAD_KEYS`). El gerente no la
      * hereda: hoy no descarga reportes y no debe empezar a hacerlo de lado.
      */
-    | 'reportDownloads';
+    | 'reportDownloads'
+    /**
+     * Nómina quincenal (SPEC 68): integrantes, reglas de pago, festivos, cálculo
+     * y pago de la quincena. Solo admin: dice cuánto se le paga a cada quien, y
+     * el gerente no la hereda.
+     */
+    | 'payroll';
 
 export type PermissionLevel = 'read' | 'write';
 
@@ -277,7 +283,12 @@ export type AuditAction =
      * venta a no conciliadas). Se audita porque puede terminar moviendo dinero
      * al servidor o sacando una venta del flujo normal.
      */
-    | 'pos.command_created';
+    | 'pos.command_created'
+    /** Nómina (SPEC 68): alta o cambio de un integrante y de sus reglas de pago. */
+    | 'payrollMember.created'
+    | 'payrollMember.updated'
+    /** Lista de días festivos de un año guardada por el admin (SPEC 68). */
+    | 'holidayCalendar.updated';
 
 export type AuditEntity =
     | 'pointOrder'
@@ -305,7 +316,9 @@ export type AuditEntity =
     | 'unreconciledSale'
     | 'promotion'
     | 'coupon'
-    | 'posCommand';
+    | 'posCommand'
+    | 'payrollMember'
+    | 'holidayCalendar';
 
 export interface AuditLog {
     id: string;
@@ -2423,4 +2436,62 @@ export interface PosDiagnosticsSnapshot extends Omit<PosDiagnosticsInput, 'stock
      */
     silenceAlertedAt: string | null;
     pendingCommands: number;
+}
+
+/* ── Nómina quincenal (SPEC 68) ────────────────────────────────────────── */
+
+export type PayrollMemberKind = 'doctor' | 'employee';
+
+/** Día de la semana ISO: 1 = lunes … 7 = domingo. */
+export type IsoWeekday = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+export interface PayScheduleDay {
+    weekday: IsoWeekday;
+    /** `HH:mm` en `REPORTS_TIME_ZONE`; de referencia, el día se paga completo. */
+    start: string;
+    end: string;
+    breakMinutes: number;
+    /** Pesos por día trabajado. */
+    dailyPay: number;
+}
+
+export interface PayRules {
+    /** Un día que no está aquí no es laborable. */
+    schedule: PayScheduleDay[];
+    /** Festivo no trabajado en día laborable: siempre paga `dailyPay` (SPEC 68, Decisión 4). */
+    holidayPolicy: { workedMultiplier: number };
+}
+
+/** Unión discriminada por `type`; cada spec agrega su variante. */
+export type VariablePayComponent = { type: 'serviceCommissions' };
+
+export interface PayrollMember {
+    id: string;
+    name: string;
+    kind: PayrollMemberKind;
+    /** Obligatorio en `doctor`: de ahí salen sus comisiones. */
+    serviceProviderId: string | null;
+    /** `null` = sin base por día; solo cobra su pago variable. */
+    payRules: PayRules | null;
+    variablePay: VariablePayComponent[];
+    isActive: boolean;
+    createdAt: Timestamp;
+    createdBy: string;
+    updatedAt: Timestamp;
+    updatedBy: string;
+}
+
+export type HolidaySource = 'lft' | 'manual';
+
+export interface HolidayDay {
+    date: string;
+    name: string;
+    source: HolidaySource;
+}
+
+export interface HolidayCalendar {
+    year: number;
+    days: HolidayDay[];
+    /** `false` = no hay documento: son los días LFT calculados, sin escribir. */
+    persisted: boolean;
 }

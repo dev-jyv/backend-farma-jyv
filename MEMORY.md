@@ -39,10 +39,16 @@ Contexto persistente del proyecto **FarmaJyV Backend** para retomar trabajo ráp
 | `posDiagnostics` | Salud de cajas: un doc por caja (`{deviceId}`), **sobrescrito** en cada reporte (ventas bloqueadas, turnos/productos sin subir, corridas y bitácora de sync) + `receivedAt` (servidor), `reportedBy`, `openCashSessionId` (lo informa el POS; ausente en POS viejo) y `silenceAlertedAt` (aviso de silencio dado; cada reporte lo pone en `null`); opcional `lastLocalBackupAt` (última copia local de rutina, SPEC 37; ausente se lee `null`) y `clockSkewMs` (desfase del reloj de la caja, servidor − caja en ms, positivo = caja atrasada, SPEC 65; ausente se lee `null`); SPEC 67: `updateError`/`updateCheckedAt` (actualizador; ausentes se leen `null`) y `stockDrift = { checkedAt, compared, diverging[≤50] { productId, name, local, server } }` (comparación de la muestra `stockSample` de la caja contra `products.totalStock`, a lo más una por caja al día; se arrastra entre reportes; la muestra no se guarda). `belowMinVersion` se calcula al leer contra `POS_MIN_VERSION`, no se guarda. Solo API |
 | `unreconciledSales` | Ventas cobradas en caja que el servidor no pudo registrar (SPEC 53). **Id `<deviceId\|cashierId>:<localId>`** escrito con `create` (reenvío = devuelve el existente; docs viejos con id = `localId` se siguen leyendo y resolviendo), `deviceId`, `payload` (el `CreateSalePayload`), `resolvedAt`/`resolvedBy`, `resolution` `register`/`discard`, `resolutionReason`, `resolvedSaleId`. Solo API |
 | `posCommands` | Comandos remotos admin → caja (`retrySale`/`retryCashSession`/`retryProduct`/`sendSaleToUnreconciled`), `status` `pending`→`done`/`failed`, `completedBy`. Solo API |
+| `payrollMembers` | Integrantes de nómina (SPEC 68): `kind` `doctor` (+ `serviceProviderId`, máx. 1 activo por doctor), `payRules` `{ schedule[weekday ISO, start, end, breakMinutes, dailyPay], holidayPolicy.workedMultiplier 1..3 (2) }` o `null`, `variablePay[]` por `type`. Baja lógica, sin borrado |
+| `holidayCalendars` | Un doc por año (`{YYYY}`), `days[{ date, name, source lft\|manual }]`. Sin doc, `GET` devuelve los días del art. 74 LFT calculados (`utils/holidays.ts`) sin escribir |
 
 ## Endpoints (montados bajo `/v1`, servidos por controllers Nest en `src/modules/`)
 
 `auth`, `categories`, `products`, `inventory`, `invoices`, `uploads`, `sales`, `sale-returns`, `suppliers`, `users`, `roles`, `doctor`, `internal`, `cash-sessions`, `payments`, `patients`, `medical-records`, `appointments`, más `GET /v1/health`.
+
+Nómina (`modules/payroll`, área `payroll`, solo admin; el gerente no la hereda — SPEC 68):
+- `GET|POST /v1/payroll-members`, `GET|PATCH /v1/payroll-members/:id` (lista completa sin paginar; desactivar = `isActive: false`).
+- `GET|PUT /v1/holiday-calendars/:year` → `{ year, days, persisted }`; `PUT` guarda la lista completa.
 
 Consultorio (`modules/clinic`, áreas de permiso `patients` / `medicalRecords` / `appointments`):
 - `GET|POST /v1/patients`, `GET|PATCH /v1/patients/:id`, `GET /v1/patients/:id/overview` (conteos para la ficha), `GET /v1/patients/:id/records` (línea de tiempo, exige `medicalRecords:read`).
@@ -270,6 +276,10 @@ Al registrar venta `card`/`mixed`, `cardPaymentReference` **debe ser el id de la
 - Política de alerta de `monthlyAccountantReport`: `node scripts/ops/gcp.mjs alerts --project <p> --apply` (dev primero) y pegar el id en RUNBOOK §7.
 - **Verificar un dominio en Resend**: `REPORTS_EMAIL_FROM` de producción es `onboarding@resend.dev`, que solo entrega al dueño de la cuenta Resend; sin dominio verificado el correo del contador falla (y el job alerta). RUNBOOK §16.
 - Las reglas de Firestore (`isStaff()`) dejan al contador, como a cualquier rol con claim, leer `categories`/`suppliers`/`products` desde el SDK cliente. El panel no lo usa para él; si se quiere cerrar, es un cambio de reglas aparte.
+
+### Tras SPEC 68–71 (nómina quincenal, pendiente de desplegar)
+
+- `npm run migrate:roles` tras el deploy: área nueva `payroll` (admin la recibe; gerente excluido). PR con la etiqueta `requiere-paso-manual`.
 
 ## Hallazgos de seguridad abiertos (revisión 2026-08-04)
 
