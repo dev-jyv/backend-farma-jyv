@@ -18,7 +18,7 @@ import { REPORTS_TIME_ZONE } from './sales-reports.service';
  * de lo que es.
  */
 
-export type SummaryPeriod = 'week' | 'month';
+export type SummaryPeriod = 'week' | 'fortnight' | 'month';
 
 const CACHE_TTL_MS = 2 * 60 * 1000;
 const TOP_PRODUCTS = 5;
@@ -65,7 +65,21 @@ const firstOfMonth = (ymd: string, monthDelta = 0): string => {
     return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}-01`;
 };
 
-const daysBetween = (fromYmd: string, toYmd: string): number =>
+/** Quincena que contiene `ymd` (1–15 o 16–fin de mes), desplazada `delta` quincenas. */
+const fortnightStart = (ymd: string, delta = 0): string => {
+    const index = Number(ymd.slice(8, 10)) <= 15 ? 0 : 1;
+    const total = index + delta;
+    const month = firstOfMonth(ymd, Math.floor(total / 2));
+    return ((total % 2) + 2) % 2 === 0 ? month : `${month.slice(0, 8)}16`;
+};
+
+const periodStart = (period: SummaryPeriod, ymd: string, delta = 0): string => {
+    if (period === 'week') return addDaysYmd(mondayOf(ymd), 7 * delta);
+    if (period === 'fortnight') return fortnightStart(ymd, delta);
+    return firstOfMonth(ymd, delta);
+};
+
+const daysBetween =(fromYmd: string, toYmd: string): number =>
     Math.round((Date.parse(toYmd) - Date.parse(fromYmd)) / (24 * 60 * 60 * 1000));
 
 const windowOf = (startYmd: string, endExclusiveYmd: string): PeriodWindow => ({
@@ -77,7 +91,7 @@ const windowOf = (startYmd: string, endExclusiveYmd: string): PeriodWindow => ({
 });
 
 /**
- * Semana (lunes a domingo) o mes que contiene `anchorYmd`, y el periodo
+ * Semana (lunes a domingo), quincena (1–15 / 16–fin) o mes que contiene `anchorYmd`, y el periodo
  * anterior. Si el periodo está en curso, el anterior se recorta a los mismos
  * días transcurridos: comparar tres días contra una semana completa sería
  * engañoso.
@@ -89,15 +103,13 @@ export const resolvePeriods = (
 ): ResolvedPeriods => {
     // No hay futuro que resumir: un ancla posterior a hoy se corrige a hoy.
     const anchor = anchorYmd > todayYmd ? todayYmd : anchorYmd;
-    const startYmd = period === 'week' ? mondayOf(anchor) : firstOfMonth(anchor);
-    const nextStartYmd = period === 'week' ? addDaysYmd(startYmd, 7) : firstOfMonth(anchor, 1);
+    const startYmd = periodStart(period, anchor);
+    const nextStartYmd = periodStart(period, anchor, 1);
     const isPartial = todayYmd >= startYmd && todayYmd < nextStartYmd;
     const endExclusiveYmd = isPartial ? addDaysYmd(todayYmd, 1) : nextStartYmd;
     const elapsedDays = daysBetween(startYmd, endExclusiveYmd);
 
-    const previousStartYmd = period === 'week'
-        ? addDaysYmd(startYmd, -7)
-        : firstOfMonth(anchor, -1);
+    const previousStartYmd = periodStart(period, anchor, -1);
     const previousEndExclusive = addDaysYmd(previousStartYmd, elapsedDays);
 
     return {

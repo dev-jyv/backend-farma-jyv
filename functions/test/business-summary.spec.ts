@@ -90,6 +90,30 @@ describe('resolvePeriods', () => {
         expect(result.previous).toMatchObject(win('2026-02-01', '2026-02-28', 28));
     });
 
+    it('quincena cerrada 16–fin contra la 1–15 del mismo mes', () => {
+        const result = resolvePeriods('fortnight', '2026-10-20', '2026-11-05');
+
+        expect(result.isPartial).toBe(false);
+        expect(result.current).toMatchObject(win('2026-10-16', '2026-10-31', 16));
+        expect(result.previous).toMatchObject(win('2026-10-01', '2026-10-15', 15));
+    });
+
+    it('quincena 1–15 cruzando año contra la 16–31 de diciembre', () => {
+        const result = resolvePeriods('fortnight', '2027-01-15', '2027-02-01');
+
+        expect(result.current).toMatchObject(win('2027-01-01', '2027-01-15', 15));
+        expect(result.previous).toMatchObject(win('2026-12-16', '2026-12-30', 15));
+    });
+
+    it('quincena en curso: mismos días de la anterior, sin invadir la actual', () => {
+        const result = resolvePeriods('fortnight', '2026-03-15', '2026-03-15');
+
+        expect(result.isPartial).toBe(true);
+        expect(result.current).toMatchObject(win('2026-03-01', '2026-03-15', 15));
+        // 16–28 feb tiene 13 días: el recorte se detiene en el 1 de marzo.
+        expect(result.previous).toMatchObject(win('2026-02-16', '2026-02-28', 13));
+    });
+
     it('corrige un ancla futura a hoy', () => {
         const result = resolvePeriods('week', '2027-01-01', '2026-10-14');
 

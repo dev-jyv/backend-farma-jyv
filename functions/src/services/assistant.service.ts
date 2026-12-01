@@ -107,14 +107,14 @@ const TOOLS: Record<string, ToolDefinition> = {
     },
     business_summary: {
         description:
-            'Resumen semanal o mensual comparado con el periodo anterior. `scope` separa las ' +
+            'Resumen semanal, quincenal (1–15 / 16–fin de mes) o mensual comparado con el periodo anterior. `scope` separa las ' +
             'dos ramas del negocio: "pharmacy" (mercancía: ventas, utilidad y margen SOLO sobre ' +
             'lo que tiene costo, cobertura de costo, productos que más venden y sin costo), ' +
             '"services" (consultorio: ingreso por servicios, comisiones por doctor, servicios ' +
             'más cobrados) o "all" (las dos juntas, con su desglose). Es la fuente preferida ' +
             'para "cómo va la semana/el mes" y para utilidad.',
         properties: {
-            period: { type: 'string', enum: ['week', 'month'] },
+            period: { type: 'string', enum: ['week', 'fortnight', 'month'] },
             scope: { type: 'string', enum: ['all', 'pharmacy', 'services'] },
             anchor: {
                 type: 'string',
@@ -123,7 +123,7 @@ const TOOLS: Record<string, ToolDefinition> = {
         },
         run: async (args) => {
             const summary = await businessSummary.getBusinessSummary(
-                args.period === 'month' ? 'month' : 'week',
+                args.period === 'month' || args.period === 'fortnight' ? args.period : 'week',
                 typeof args.anchor === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.anchor)
                     ? args.anchor
                     : undefined,
