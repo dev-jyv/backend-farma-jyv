@@ -225,6 +225,44 @@ export const listSalesByProvider = async (filters: {
 };
 
 /**
+ * Ventas que cobró un usuario (`cashierId`, SPEC 71), por la consulta indexada
+ * `cashierId ==` + rango de `createdAt` (índice `[cashierId ASC, createdAt ASC]`).
+ * Misma forma que `listSalesByProvider`: periodo por fecha de negocio y
+ * anuladas descartadas en memoria salvo `includeVoided`.
+ */
+export const listSalesByCashier = async (filters: {
+    cashierId: string;
+    from: string;
+    to?: string;
+    includeVoided?: boolean;
+    byBusinessDate?: boolean;
+}): Promise<Sale[]> => {
+    const range = queryRange(filters.from, filters.to, filters.byBusinessDate);
+    let query: FirebaseFirestore.Query = collection()
+        .where('cashierId', '==', filters.cashierId)
+        .where('createdAt', '>=', range.from);
+    if (range.to) {
+        query = query.where('createdAt', '<=', range.to);
+    }
+    const snapshot = await query.get();
+    let sales = snapshot.docs.map((doc) => mapSale(doc.id, doc.data()));
+    if (filters.byBusinessDate) {
+        sales = sales.filter((sale) =>
+            inBusinessRange(sale, range.businessFromMs, range.businessToMs));
+    }
+    return filters.includeVoided ? sales : sales.filter((sale) => sale.voidedAt === null);
+};
+
+/** Varias ventas por id en un solo `getAll`; las que no existen se omiten. */
+export const getSalesByIds = async (ids: string[]): Promise<Sale[]> => {
+    if (ids.length === 0) {
+        return [];
+    }
+    const docs = await db().getAll(...ids.map((id) => collection().doc(id)));
+    return docs.filter((doc) => doc.exists).map((doc) => mapSale(doc.id, doc.data()!));
+};
+
+/**
  * Rango de `createdAt` que se consulta. Con `byBusinessDate` se ensancha con los
  * márgenes de arriba y el periodo exacto se decide en memoria con `businessAt`.
  */

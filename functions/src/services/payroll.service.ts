@@ -15,6 +15,7 @@ import { badRequest, conflict, notFound } from '../utils/errors';
 import { db, now } from '../utils/firestore';
 import { fromCents, toCents } from '../utils/taxes';
 import { addDaysYmd, getZonedYmd } from '../utils/timezone';
+import * as returnsRepo from '../repositories/sale-returns.repository';
 import * as salesRepo from '../repositories/sales.repository';
 import * as usersRepo from '../repositories/users.repository';
 import * as membersRepo from '../repositories/payroll-members.repository';
@@ -180,12 +181,135 @@ const serviceCommissions = async (ctx: VariablePayContext): Promise<VariablePayR
     };
 };
 
+export interface SalesPercentDetail {
+    rate: number;
+    salesCount: number;
+    sales: number;
+    refunds: number;
+    baseAmount: number;
+    negativeBase: boolean;
+    byDay: Array<{ date: string; salesCount: number; amount: number }>;
+    returns: Array<{
+        returnId: string;
+        returnFolio: string;
+        saleFolio: string;
+        createdAt: string;
+        amount: number;
+    }>;
+    /** Devoluciones cuya venta original no se encontró o está anulada; no restan. */
+    unmatchedReturns: number;
+}
+
+/**
+ * Bono del empleado (SPEC 71): `rate` % de lo que cobró de farmacia (con IVA)
+ * en la quincena por fecha de negocio, menos las devoluciones de la quincena
+ * cuya venta original cobró él. Las anuladas nunca cuentan.
+ */
+const salesPercent = async (ctx: VariablePayContext): Promise<VariablePayResult> => {
+    const rate = Number(ctx.component.rate ?? 0);
+    const cashierId = ctx.member.userId;
+    const [cashierSales, returns] = await Promise.all([
+        cashierId
+            ? salesRepo.listSalesByCashier({
+                cashierId,
+                from: ctx.window.from,
+                to: ctx.window.to,
+                byBusinessDate: true,
+                includeVoided: true,
+            })
+            : Promise.resolve([]),
+        returnsRepo.listSaleReturns({ from: ctx.window.from, to: ctx.window.to }),
+    ]);
+
+    let salesCents = 0;
+    let salesCount = 0;
+    const byDay = new Map<string, { salesCount: number; cents: number }>();
+    const activeDates = new Set<string>();
+    for (const sale of cashierSales) {
+        if (sale.voidedAt) continue;
+        const day = getZonedYmd(saleBusinessAt(sale).toMillis(), REPORTS_TIME_ZONE);
+        activeDates.add(day);
+        const cents = toCents(sale.pharmacyTotal ?? sale.total);
+        // Solo servicios: `pharmacyTotal` 0, no suma ni cuenta como venta de farmacia.
+        if (cents === 0) continue;
+        salesCents += cents;
+        salesCount += 1;
+        const entry = byDay.get(day) ?? { salesCount: 0, cents: 0 };
+        entry.salesCount += 1;
+        entry.cents += cents;
+        byDay.set(day, entry);
+    }
+
+    // La devolución no guarda el cajero: se resuelve con la venta original, que
+    // casi siempre ya está leída; las demás, con un solo `getAll`.
+    const known = new Map(cashierSales.map((sale) => [sale.id, sale]));
+    const missing = [...new Set(returns.map((item) => item.saleId))]
+        .filter((saleId) => !known.has(saleId));
+    for (const sale of await salesRepo.getSalesByIds(missing)) {
+        known.set(sale.id, sale);
+    }
+
+    let refundsCents = 0;
+    let unmatchedReturns = 0;
+    const returnRows: SalesPercentDetail['returns'] = [];
+    for (const item of returns) {
+        const original = known.get(item.saleId);
+        if (!original) {
+            unmatchedReturns += 1;
+            continue;
+        }
+        if (original.cashierId !== cashierId) continue;
+        if (original.voidedAt) {
+            unmatchedReturns += 1;
+            continue;
+        }
+        const cents = toCents(item.refundTotal);
+        refundsCents += cents;
+        returnRows.push({
+            returnId: item.id,
+            returnFolio: item.folio,
+            saleFolio: item.saleFolio,
+            createdAt: item.createdAt.toDate().toISOString(),
+            amount: fromCents(cents),
+        });
+    }
+
+    const baseCents = salesCents - refundsCents;
+    // Redondeo a centavo, mitad hacia arriba; base negativa = bono 0 con aviso.
+    const amountCents = baseCents > 0 ? Math.round((baseCents * rate) / 100) : 0;
+    const detail: SalesPercentDetail = {
+        rate,
+        salesCount,
+        sales: fromCents(salesCents),
+        refunds: fromCents(refundsCents),
+        baseAmount: fromCents(baseCents),
+        negativeBase: baseCents < 0,
+        byDay: [...byDay.entries()]
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([date, entry]) => ({
+                date, salesCount: entry.salesCount, amount: fromCents(entry.cents),
+            })),
+        returns: returnRows,
+        unmatchedReturns,
+    };
+    return {
+        type: 'salesPercent',
+        amountCents,
+        // No pega en resultados desde la venta: SPEC 70 lo registra como sueldo.
+        alreadyExpensed: false,
+        detail,
+        // Días en que cobró al menos una venta (farmacia o servicios): prueba presencia.
+        activeDates: [...activeDates],
+    };
+};
+
 /** Registro por `type`; cada spec agrega el suyo sin tocar los demás. */
 export const variablePayCalculators: Record<
     string,
     (ctx: VariablePayContext) => Promise<VariablePayResult>
 > = {
     serviceCommissions,
+    salesPercent,
 };
 
 /* ── Cálculo de la quincena ──────────────────────────────────────────────── */

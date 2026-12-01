@@ -9,6 +9,7 @@ export const toPayrollMember = (doc: FirebaseFirestore.DocumentSnapshot): Payrol
         id: doc.id,
         ...data,
         serviceProviderId: data.serviceProviderId ?? null,
+        userId: data.userId ?? null,
         payRules: data.payRules ?? null,
         variablePay: data.variablePay ?? [],
     } as PayrollMember;

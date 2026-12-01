@@ -11,6 +11,7 @@ import { lftHolidays } from '../utils/holidays';
 import * as membersRepo from '../repositories/payroll-members.repository';
 import * as calendarsRepo from '../repositories/holiday-calendars.repository';
 import * as providersRepo from '../repositories/service-providers.repository';
+import * as usersRepo from '../repositories/users.repository';
 import { AuditActor, recordAudit } from './audit.service';
 
 type CreateInput = z.infer<typeof payrollMemberSchema>;
@@ -18,7 +19,7 @@ type UpdateInput = z.infer<typeof updatePayrollMemberSchema>;
 
 /** Campos que se comparan para la bitácora (valor anterior y nuevo). */
 const AUDITED_FIELDS = [
-    'name', 'kind', 'serviceProviderId', 'payRules', 'variablePay', 'isActive',
+    'name', 'kind', 'serviceProviderId', 'userId', 'payRules', 'variablePay', 'isActive',
 ] as const;
 
 const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -40,25 +41,49 @@ const assertProviderExists = async (serviceProviderId: string | null): Promise<v
     }
 };
 
+/** El empleado se liga a un usuario existente y activo (SPEC 71). */
+const assertUserActive = async (userId: string | null): Promise<void> => {
+    if (!userId) {
+        return;
+    }
+    const profile = await usersRepo.getUserProfile(userId);
+    if (!profile || !profile.isActive) {
+        throw badRequest('El usuario del sistema no existe o está inactivo');
+    }
+};
+
 /**
- * Un `serviceProvider` tiene como máximo un integrante activo. Se lee dentro de
- * la transacción que escribe, así dos altas simultáneas no pasan las dos.
+ * Un `serviceProvider` (doctor) o un `userId` (empleado) tiene como máximo un
+ * integrante activo. Se lee dentro de la transacción que escribe, así dos altas
+ * simultáneas no pasan las dos.
  */
 const assertUniqueActive = async (
     transaction: FirebaseFirestore.Transaction,
-    member: { id?: string; serviceProviderId: string | null; isActive: boolean },
+    member: {
+        id?: string;
+        serviceProviderId: string | null;
+        userId: string | null;
+        isActive: boolean;
+    },
 ): Promise<void> => {
-    if (!member.isActive || !member.serviceProviderId) {
+    if (!member.isActive) {
         return;
     }
-    const snapshot = await transaction.get(
-        membersRepo.payrollMembersCollection()
-            .where('serviceProviderId', '==', member.serviceProviderId),
-    );
-    const taken = snapshot.docs.some((doc) => doc.id !== member.id && doc.data().isActive === true);
-    if (taken) {
-        throw conflict('Ese doctor ya tiene un integrante de nómina activo');
+    const links = [
+        { field: 'serviceProviderId', value: member.serviceProviderId, label: 'Ese doctor' },
+        { field: 'userId', value: member.userId, label: 'Ese usuario' },
+    ].filter((link) => link.value);
+    const snapshots = [];
+    for (const link of links) {
+        snapshots.push(await transaction.get(
+            membersRepo.payrollMembersCollection().where(link.field, '==', link.value),
+        ));
     }
+    snapshots.forEach((snapshot, index) => {
+        if (snapshot.docs.some((doc) => doc.id !== member.id && doc.data().isActive === true)) {
+            throw conflict(`${links[index].label} ya tiene un integrante de nómina activo`);
+        }
+    });
 };
 
 export const createPayrollMember = async (
@@ -66,7 +91,9 @@ export const createPayrollMember = async (
     actor: AuditActor,
 ): Promise<PayrollMember> => {
     const serviceProviderId = input.serviceProviderId ?? null;
+    const userId = input.userId ?? null;
     await assertProviderExists(serviceProviderId);
+    await assertUserActive(userId);
 
     const ref = membersRepo.payrollMembersCollection().doc();
     const timestamp = now();
@@ -74,6 +101,7 @@ export const createPayrollMember = async (
         name: input.name,
         kind: input.kind,
         serviceProviderId,
+        userId,
         payRules: input.payRules,
         variablePay: input.variablePay,
         isActive: true,
@@ -83,7 +111,7 @@ export const createPayrollMember = async (
         updatedBy: actor.userId,
     };
     await db().runTransaction(async (transaction) => {
-        await assertUniqueActive(transaction, { serviceProviderId, isActive: true });
+        await assertUniqueActive(transaction, { serviceProviderId, userId, isActive: true });
         transaction.set(ref, data);
     });
 
@@ -123,6 +151,7 @@ export const updatePayrollMember = async (
             id,
         } as PayrollMember;
         merged.serviceProviderId = merged.serviceProviderId ?? null;
+        merged.userId = merged.userId ?? null;
 
         const issues = payrollMemberIssues(merged);
         if (issues.length) {
@@ -130,6 +159,9 @@ export const updatePayrollMember = async (
         }
         if (merged.serviceProviderId !== before.serviceProviderId) {
             await assertProviderExists(merged.serviceProviderId);
+        }
+        if (merged.userId !== before.userId) {
+            await assertUserActive(merged.userId);
         }
         await assertUniqueActive(transaction, merged);
 

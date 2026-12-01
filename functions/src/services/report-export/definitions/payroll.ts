@@ -46,6 +46,17 @@ const variableRows = (
             amount: service.commission,
         }));
     }
+    if (component.type === 'salesPercent') {
+        const detail = component.detail as {
+            rate: number; sales: number; refunds: number; baseAmount: number;
+        };
+        return [{
+            concept: `Bono: ${detail.rate} % de sus ventas de farmacia`,
+            detail: `(${money(detail.sales)} − devoluciones ${money(detail.refunds)} = ` +
+                `${money(detail.baseAmount)})`,
+            amount: component.amount,
+        }];
+    }
     return [{ concept: component.type, detail: null, amount: component.amount }];
 };
 

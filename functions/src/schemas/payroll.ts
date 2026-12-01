@@ -74,6 +74,14 @@ export const payRulesSchema = z
 /** Un `type` desconocido no entra en la unión: 400. */
 export const variablePayComponentSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal('serviceCommissions') }),
+    /** Porcentaje 0..100 con hasta dos decimales, como `defaultCommissionRate` (SPEC 71). */
+    z.object({
+        type: z.literal('salesPercent'),
+        rate: z.number().finite().min(0).max(100)
+            .refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-9, {
+                message: 'El porcentaje debe tener máximo 2 decimales',
+            }),
+    }),
 ]);
 
 export const payrollMemberKindSchema = z.enum(['doctor', 'employee']);
@@ -86,26 +94,49 @@ const memberName = z.string().trim()
 export const payrollMemberIssues = (member: {
     kind: string;
     serviceProviderId?: string | null;
+    userId?: string | null;
     variablePay?: Array<{ type: string }>;
 }): Array<{ path: string; message: string }> => {
     const issues: Array<{ path: string; message: string }> = [];
+    if (member.kind === 'doctor') {
+        if (!member.serviceProviderId) {
+            issues.push({
+                path: 'serviceProviderId',
+                message: 'Un integrante de tipo doctor requiere el doctor del catálogo',
+            });
+        }
+        if (member.userId) {
+            issues.push({ path: 'userId', message: 'Un doctor no se liga a un usuario' });
+        }
+    }
     if (member.kind === 'employee') {
-        // SPEC 71 lo habilita; hasta entonces no hay con qué calcularle nada.
-        issues.push({ path: 'kind', message: 'El tipo "employee" aún no está disponible' });
+        if (!member.userId) {
+            issues.push({ path: 'userId', message: 'Un empleado requiere su usuario del sistema' });
+        }
+        if (member.serviceProviderId) {
+            issues.push({
+                path: 'serviceProviderId',
+                message: 'Un empleado no se liga a un doctor del catálogo',
+            });
+        }
     }
-    if (member.kind === 'doctor' && !member.serviceProviderId) {
-        issues.push({
-            path: 'serviceProviderId',
-            message: 'Un integrante de tipo doctor requiere el doctor del catálogo',
-        });
-    }
-    for (const component of member.variablePay ?? []) {
+    const variablePay = member.variablePay ?? [];
+    for (const component of variablePay) {
         if (component.type === 'serviceCommissions' && member.kind !== 'doctor') {
             issues.push({
                 path: 'variablePay',
                 message: 'Las comisiones de servicios solo aplican a un doctor',
             });
         }
+        if (component.type === 'salesPercent' && member.kind !== 'employee') {
+            issues.push({
+                path: 'variablePay',
+                message: 'El porcentaje de ventas solo aplica a un empleado',
+            });
+        }
+    }
+    if (variablePay.filter((component) => component.type === 'salesPercent').length > 1) {
+        issues.push({ path: 'variablePay', message: 'Solo se permite un porcentaje de ventas' });
     }
     return issues;
 };
@@ -124,6 +155,7 @@ export const payrollMemberSchema = z
         name: memberName,
         kind: payrollMemberKindSchema,
         serviceProviderId: z.string().trim().min(1).nullable().optional(),
+        userId: z.string().trim().min(1).nullable().optional(),
         payRules: payRulesSchema.nullable(),
         variablePay: z.array(variablePayComponentSchema).default([]),
     })
@@ -135,6 +167,7 @@ export const updatePayrollMemberSchema = z
         name: memberName.optional(),
         kind: payrollMemberKindSchema.optional(),
         serviceProviderId: z.string().trim().min(1).nullable().optional(),
+        userId: z.string().trim().min(1).nullable().optional(),
         payRules: payRulesSchema.nullable().optional(),
         variablePay: z.array(variablePayComponentSchema).optional(),
         isActive: z.boolean().optional(),

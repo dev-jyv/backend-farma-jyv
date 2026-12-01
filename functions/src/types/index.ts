@@ -2478,7 +2478,10 @@ export interface PayRules {
 }
 
 /** Unión discriminada por `type`; cada spec agrega su variante. */
-export type VariablePayComponent = { type: 'serviceCommissions' };
+export type VariablePayComponent =
+    | { type: 'serviceCommissions' }
+    /** % de las ventas de farmacia que cobró el empleado, menos sus devoluciones (SPEC 71). */
+    | { type: 'salesPercent'; rate: number };
 
 export interface PayrollMember {
     id: string;
@@ -2486,6 +2489,8 @@ export interface PayrollMember {
     kind: PayrollMemberKind;
     /** Obligatorio en `doctor`: de ahí salen sus comisiones. */
     serviceProviderId: string | null;
+    /** Uid del usuario del sistema; obligatorio en `employee`, `null` en `doctor` (SPEC 71). */
+    userId: string | null;
     /** `null` = sin base por día; solo cobra su pago variable. */
     payRules: PayRules | null;
     variablePay: VariablePayComponent[];
@@ -2561,6 +2566,7 @@ export interface PayrollPayment {
     memberName: string;
     kind: PayrollMemberKind;
     serviceProviderId: string | null;
+    userId: string | null;
     startYmd: string;
     endYmd: string;
     /** Reglas y festivos usados: sustituyen al historial de reglas (SPEC 68). */

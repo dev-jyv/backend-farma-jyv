@@ -107,6 +107,7 @@ export const payPayrollPeriod = async (
         memberName: member.name,
         kind: member.kind,
         serviceProviderId: member.serviceProviderId,
+        userId: member.userId,
         startYmd,
         endYmd,
         payRules: member.payRules,
