@@ -412,7 +412,7 @@ export const listAuditLogsQuerySchema = z.object({
     entity: z
         .enum([
             'product', 'sale', 'saleReturn', 'cashSession', 'inventoryCount', 'inventoryEntry',
-            'role', 'user',
+            'role', 'user', 'payrollMember', 'holidayCalendar', 'payrollPayment',
         ])
         .optional(),
     entityId: z.string().min(1).optional(),
@@ -590,9 +590,13 @@ export const createCashBoxMovementSchema = z.object({
     amount: positiveMoney,
     reason: z.string().trim().min(1).max(200),
     cashSessionId: z.string().trim().min(1).optional(),
+    /** Rama del efectivo (SPEC 70); ausente = farmacia. */
+    branch: z.enum(['pharmacy', 'services']).optional(),
 });
 
 export const listCashSessionsQuerySchema = z.object({
+    /** Solo turnos abiertos (`closedAt == null`, SPEC 70): diálogo de pago de nómina. */
+    open: booleanQuery.optional(),
     from: z.string().datetime().optional(),
     to: z.string().datetime().optional(),
     openedBy: z.string().optional(),
@@ -692,6 +696,8 @@ export const reportExportQuerySchema = z.object({
     month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mes inválido (YYYY-MM)').optional(),
     scope: exportScope.optional(),
     days: z.coerce.number().int().min(1).max(365).optional(),
+    /** Recibo de nómina (`recibo-nomina`, SPEC 70). */
+    paymentId: z.string().trim().min(1).max(128).optional(),
 });
 
 /**

@@ -87,7 +87,9 @@ const loadAuthorized = async (input: {
     }
     assertCanExportReport(input.report, input.query, input);
     const now = input.now ?? new Date();
-    const context = { query: input.query, now, roleSlug: input.roleSlug };
+    const context = {
+        query: input.query, now, roleSlug: input.roleSlug, permissions: input.permissions,
+    };
     definition.authorize?.(context);
     const data = await definition.load(context);
     return { definition, data, now };
@@ -170,12 +172,12 @@ export interface ReportPreview {
 }
 
 export const buildReportPreview = (
-    definition: Pick<ReportDefinition, 'columns' | 'previewMaxRows'>,
+    definition: Pick<ReportDefinition, 'columns' | 'previewMaxRows' | 'previewTotals'>,
     rows: readonly ReportRow[],
 ): ReportPreview => {
     const maxRows = definition.previewMaxRows ?? REPORT_PREVIEW_MAX_ROWS;
     const totals: Record<string, number> = {};
-    for (const column of definition.columns) {
+    for (const column of definition.previewTotals === false ? [] : definition.columns) {
         if (SUMMABLE_TYPES.includes(column.type)) {
             totals[column.key] = sumColumn(rows, column.key);
         }

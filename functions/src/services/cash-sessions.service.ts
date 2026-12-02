@@ -1,6 +1,7 @@
 import { EXPENSE_CATEGORIES_REQUIRING_DESCRIPTION } from '../constants/expenses';
 import {
     CashAdjustmentStatus,
+    CashBranch,
     CashReading,
     CashMethodTotals,
     CashMovement,
@@ -39,8 +40,11 @@ const emptyMovement = (): CashMovementTotals => ({ count: 0, total: 0 });
  * —efectivo esperado de farmacia— y el de servicios viaja aparte en
  * `expectedServicesCashAmount`; el esperado físico del cajón es la suma.
  *
- * El fondo inicial es de farmacia y los movimientos (depósitos, retiros, gastos)
- * van íntegros a farmacia: servicios abre en 0.
+ * El fondo inicial es de farmacia y servicios abre en 0. Los movimientos
+ * (depósitos, retiros, gastos) van a farmacia salvo los que llevan
+ * `branch: 'services'` (SPEC 70: pago de nómina del doctor o su anticipo), que
+ * mueven el esperado de servicios. El esperado físico del cajón (la suma) no
+ * cambia por la rama.
  */
 const buildSummary = (
     openingAmount: number,
@@ -125,18 +129,22 @@ const buildSummary = (
     };
 
     for (const movement of movements) {
+        const signed = movement.type === 'deposit' ? movement.amount : -movement.amount;
+        if (movement.branch === 'services') {
+            servicesCashInDrawer += signed;
+            sawServices = true;
+        } else {
+            cashInDrawerNet += signed;
+        }
         if (movement.type === 'deposit') {
             movementTotals.deposits.count += 1;
             movementTotals.deposits.total += movement.amount;
-            cashInDrawerNet += movement.amount;
         } else if (movement.type === 'withdrawal') {
             movementTotals.withdrawals.count += 1;
             movementTotals.withdrawals.total += movement.amount;
-            cashInDrawerNet -= movement.amount;
         } else {
             movementTotals.expenses.count += 1;
             movementTotals.expenses.total += movement.amount;
-            cashInDrawerNet -= movement.amount;
         }
     }
 
@@ -790,6 +798,8 @@ export const addCashBoxMovement = async (
         amount: number;
         reason: string;
         cashSessionId?: string;
+        /** Rama de la que sale o a la que entra (SPEC 70); ausente = farmacia. */
+        branch?: CashBranch;
     },
 ): Promise<CashMovement> => {
     let cashSessionId: string | null = null;
@@ -810,6 +820,7 @@ export const addCashBoxMovement = async (
         amount: input.amount,
         reason: input.reason.trim(),
         createdBy: userId,
+        branch: input.branch,
     });
 
     await recordAudit({
@@ -821,7 +832,12 @@ export const addCashBoxMovement = async (
             (cashSessionId ? ' (aplicada al turno abierto)' : ' (caja de farmacia, sin turno)'),
         userId,
         roleSlug,
-        metadata: { type: input.type, amount: input.amount, cashSessionId },
+        metadata: {
+            type: input.type,
+            amount: input.amount,
+            cashSessionId,
+            branch: input.branch ?? 'pharmacy',
+        },
     });
 
     return movement;
@@ -838,6 +854,7 @@ export const listCashSessions = async (filters: {
     openedBy?: string;
     adjustmentStatus?: CashAdjustmentStatus;
     needsReview?: boolean;
+    open?: boolean;
     page?: number;
     limit?: number;
 }): Promise<{ items: CashSessionWithUsers[]; meta: ListMeta }> => {

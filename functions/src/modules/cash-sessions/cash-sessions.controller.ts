@@ -43,6 +43,7 @@ export class CashSessionsController {
             openedBy: query.openedBy,
             adjustmentStatus: query.adjustmentStatus,
             needsReview: query.needsReview,
+            open: query.open,
             page: query.page ? Number(query.page) : undefined,
             limit: query.limit ? Number(query.limit) : undefined,
         });

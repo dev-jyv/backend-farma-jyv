@@ -24,10 +24,43 @@ export const ALL_PERMISSION_AREAS: PermissionArea[] = [
     'promotions',
     'posHealth',
     'reportDownloads',
+    'payroll',
 ];
 
 export const buildAllWritePermissions = (): RolePermission[] =>
     ALL_PERMISSION_AREAS.map((area) => ({ area, level: 'write' as PermissionLevel }));
+
+/**
+ * Formato compacto de los permisos en los custom claims: `"dashboard:w,users:r"`.
+ * Firebase rechaza claims de más de 1000 caracteres (`auth/claims-too-large`) y
+ * el arreglo `{ area, level }` del admin ya los superaba con 24 áreas.
+ */
+export const encodePermissionsClaim = (permissions: RolePermission[]): string =>
+    permissions.map(({ area, level }) => `${area}:${level === 'write' ? 'w' : 'r'}`).join(',');
+
+/**
+ * Inverso de `encodePermissionsClaim`. Cualquier entrada que no se reconozca
+ * invalida el claim completo (`null`): el guard cae entonces a Firestore en vez
+ * de adivinar permisos.
+ */
+export const decodePermissionsClaim = (claim: string): RolePermission[] | null => {
+    if (claim === '') {
+        return [];
+    }
+    const permissions: RolePermission[] = [];
+    for (const entry of claim.split(',')) {
+        const [area, level, extra] = entry.split(':');
+        if (
+            extra !== undefined ||
+            !ALL_PERMISSION_AREAS.includes(area as PermissionArea) ||
+            (level !== 'r' && level !== 'w')
+        ) {
+            return null;
+        }
+        permissions.push({ area: area as PermissionArea, level: level === 'w' ? 'write' : 'read' });
+    }
+    return permissions;
+};
 
 /**
  * Compara dos conjuntos de permisos sin depender del orden en que se guardaron.
@@ -179,6 +212,9 @@ export const SYSTEM_ROLE_DEFINITIONS: Record<SystemRoleSlug, {
          * `reportDownloads` se excluye (SPEC 45): es el área del contador para
          * descargar ventas y compras. El gerente hoy no exporta reportes, y
          * heredarla en silencio le abriría descargas que nadie le dio.
+         *
+         * `payroll` se excluye (SPEC 68): nómina, cuánto se le paga a cada
+         * quien, exclusivo de administrador.
          */
         permissions: [
             ...buildAllWritePermissions().filter(
@@ -188,7 +224,8 @@ export const SYSTEM_ROLE_DEFINITIONS: Record<SystemRoleSlug, {
                     permission.area !== 'cashSessions' &&
                     permission.area !== 'expenses' &&
                     permission.area !== 'pharmacyServices' &&
-                    permission.area !== 'reportDownloads',
+                    permission.area !== 'reportDownloads' &&
+                    permission.area !== 'payroll',
             ),
             { area: 'pharmacyServices', level: 'read' },
         ],

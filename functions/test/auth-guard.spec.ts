@@ -10,6 +10,7 @@ import {
     invalidateUserProfileCache,
     updateUserProfile,
 } from '../src/repositories/users.repository';
+import { encodePermissionsClaim } from '../src/constants/permissions';
 import { RolePermission } from '../src/types';
 
 /**
@@ -96,7 +97,7 @@ const claimsDe = (
     roleId: role.id,
     roleSlug: role.slug,
     roleName: role.name,
-    permissions,
+    permissions: encodePermissionsClaim(permissions),
     permissionsVersion,
 });
 
@@ -160,6 +161,53 @@ describe('AuthGuard - rol desde claims', () => {
             permissions: PERMISOS_REDUCIDOS,
         });
     });
+
+    it('acepta el arreglo legado de tokens emitidos antes del formato compacto', async () => {
+        const { role, uid } = await sembrarUsuario(PERMISOS_AMPLIOS);
+        mockearToken(uid, {
+            ...claimsDe(role, PERMISOS_AMPLIOS, 1),
+            permissions: PERMISOS_AMPLIOS,
+        });
+        request.headers.authorization = 'Bearer token-legado';
+
+        const leerRol = jest.spyOn(rolesRepo, 'getRoleById');
+
+        await expect(ejecutar(construirGuard())).resolves.toBe(true);
+
+        expect(request.authUser).toMatchObject({ permissions: PERMISOS_AMPLIOS });
+        expect(leerRol).not.toHaveBeenCalled();
+    });
+
+    it('descarta el arreglo legado si su versión ya no coincide', async () => {
+        const { role, uid } = await sembrarUsuario(PERMISOS_REDUCIDOS, 2);
+        mockearToken(uid, {
+            ...claimsDe(role, PERMISOS_AMPLIOS, 1),
+            permissions: PERMISOS_AMPLIOS,
+        });
+        request.headers.authorization = 'Bearer token-legado-viejo';
+
+        await expect(ejecutar(construirGuard())).resolves.toBe(true);
+
+        expect(request.authUser).toMatchObject({ permissions: PERMISOS_REDUCIDOS });
+    });
+
+    it.each(['sales:x', 'areaInventada:w', 'sales', 'sales:w:extra', 'sales:w,'])(
+        'cae a Firestore con un claim compacto mal formado (%s)',
+        async (malformado) => {
+            const { role, uid } = await sembrarUsuario(PERMISOS_REDUCIDOS);
+            mockearToken(uid, {
+                ...claimsDe(role, PERMISOS_REDUCIDOS, 1),
+                permissions: malformado,
+            });
+            request.headers.authorization = 'Bearer token-mal-formado';
+            const leerRol = jest.spyOn(rolesRepo, 'getRoleById');
+
+            await expect(ejecutar(construirGuard())).resolves.toBe(true);
+
+            expect(request.authUser).toMatchObject({ permissions: PERMISOS_REDUCIDOS });
+            expect(leerRol).toHaveBeenCalled();
+        },
+    );
 
     it('cae a Firestore cuando el token no trae claims (usuario sin migrar)', async () => {
         const { role, uid } = await sembrarUsuario(PERMISOS_AMPLIOS);

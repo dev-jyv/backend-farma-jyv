@@ -1,6 +1,7 @@
 import * as admin from 'firebase-admin';
 import { Role, RolePermission } from '../types';
 import {
+    encodePermissionsClaim,
     permissionsEqual,
     SYSTEM_ROLE_DEFINITIONS,
     SYSTEM_ROLE_SLUGS,
@@ -42,7 +43,7 @@ export const syncUserClaims = async (uid: string, role: Role): Promise<void> => 
         roleId: role.id,
         roleSlug: role.slug,
         roleName: role.name,
-        permissions: role.permissions,
+        permissions: encodePermissionsClaim(role.permissions),
         permissionsVersion: rolePermissionsVersion(role),
     });
 };
@@ -450,14 +451,16 @@ export const migrateUsersToRoleIds = async (
             update.role = admin.firestore.FieldValue.delete();
         }
 
-        await doc.ref.update(update);
-        invalidateUserProfileCache(doc.id);
-
         // Los usuarios desactivados no reciben claims: su token no debe volver
         // a validar, y el guard los rechaza por `isActive` de todos modos.
+        // Claims antes que perfil: si `setCustomUserClaims` falla, el perfil
+        // conserva la versión vieja y el guard sigue cayendo a Firestore.
         if (data.isActive !== false) {
             await syncUserClaims(doc.id, role);
         }
+
+        await doc.ref.update(update);
+        invalidateUserProfileCache(doc.id);
 
         migrated += 1;
     }

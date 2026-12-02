@@ -94,7 +94,13 @@ export type PermissionArea =
      * qué `scope` abre esta área (ver `REPORT_DOWNLOAD_KEYS`). El gerente no la
      * hereda: hoy no descarga reportes y no debe empezar a hacerlo de lado.
      */
-    | 'reportDownloads';
+    | 'reportDownloads'
+    /**
+     * Nómina quincenal (SPEC 68): integrantes, reglas de pago, festivos, cálculo
+     * y pago de la quincena. Solo admin: dice cuánto se le paga a cada quien, y
+     * el gerente no la hereda.
+     */
+    | 'payroll';
 
 export type PermissionLevel = 'read' | 'write';
 
@@ -277,7 +283,15 @@ export type AuditAction =
      * venta a no conciliadas). Se audita porque puede terminar moviendo dinero
      * al servidor o sacando una venta del flujo normal.
      */
-    | 'pos.command_created';
+    | 'pos.command_created'
+    /** Nómina (SPEC 68): alta o cambio de un integrante y de sus reglas de pago. */
+    | 'payrollMember.created'
+    | 'payrollMember.updated'
+    /** Lista de días festivos de un año guardada por el admin (SPEC 68). */
+    | 'holidayCalendar.updated'
+    /** Pago de una quincena (SPEC 70): retiro de efectivo y gasto de sueldos. */
+    | 'payrollPayment.created'
+    | 'payrollPayment.voided';
 
 export type AuditEntity =
     | 'pointOrder'
@@ -305,7 +319,10 @@ export type AuditEntity =
     | 'unreconciledSale'
     | 'promotion'
     | 'coupon'
-    | 'posCommand';
+    | 'posCommand'
+    | 'payrollMember'
+    | 'holidayCalendar'
+    | 'payrollPayment';
 
 export interface AuditLog {
     id: string;
@@ -549,7 +566,16 @@ export interface CashMovement {
     /** Solo si el gasto se corrigió después de registrarse. */
     updatedAt?: Timestamp | null;
     createdAt: Timestamp;
+    /**
+     * Rama de la que sale o a la que entra el efectivo (SPEC 70). Ausente se lee
+     * como `pharmacy`, que es lo que eran todos los movimientos antes.
+     */
+    branch?: CashBranch;
+    /** Pago de nómina que lo originó (retiro) o lo revierte (depósito). */
+    payrollPaymentId?: string;
 }
+
+export type CashBranch = 'pharmacy' | 'services';
 
 /**
  * Cuenta bancaria de la farmacia. Existe para que "bancos" deje de ser una
@@ -641,6 +667,8 @@ export interface AccruedExpense {
     recurringExpenseId?: string | null;
     /** Mes (`YYYY-MM`) de la plantilla al que corresponde. */
     recurringMonth?: string | null;
+    /** Pago de nómina que lo generó (SPEC 70); solo esos se borran al anular. */
+    payrollPaymentId?: string;
 }
 
 /**
@@ -2423,4 +2451,156 @@ export interface PosDiagnosticsSnapshot extends Omit<PosDiagnosticsInput, 'stock
      */
     silenceAlertedAt: string | null;
     pendingCommands: number;
+}
+
+/* ── Nómina quincenal (SPEC 68) ────────────────────────────────────────── */
+
+export type PayrollMemberKind = 'doctor' | 'employee';
+
+/** Día de la semana ISO: 1 = lunes … 7 = domingo. */
+export type IsoWeekday = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+export interface PayScheduleDay {
+    weekday: IsoWeekday;
+    /** `HH:mm` en `REPORTS_TIME_ZONE`; de referencia, el día se paga completo. */
+    start: string;
+    end: string;
+    breakMinutes: number;
+    /** Pesos por día trabajado. */
+    dailyPay: number;
+}
+
+export interface PayRules {
+    /** Un día que no está aquí no es laborable. */
+    schedule: PayScheduleDay[];
+    /** Festivo no trabajado en día laborable: siempre paga `dailyPay` (SPEC 68, Decisión 4). */
+    holidayPolicy: { workedMultiplier: number };
+}
+
+/** Unión discriminada por `type`; cada spec agrega su variante. */
+export type VariablePayComponent =
+    | { type: 'serviceCommissions' }
+    /** % de las ventas de farmacia que cobró el empleado, menos sus devoluciones (SPEC 71). */
+    | { type: 'salesPercent'; rate: number };
+
+export interface PayrollMember {
+    id: string;
+    name: string;
+    kind: PayrollMemberKind;
+    /** Obligatorio en `doctor`: de ahí salen sus comisiones. */
+    serviceProviderId: string | null;
+    /** Uid del usuario del sistema; obligatorio en `employee`, `null` en `doctor` (SPEC 71). */
+    userId: string | null;
+    /** `null` = sin base por día; solo cobra su pago variable. */
+    payRules: PayRules | null;
+    variablePay: VariablePayComponent[];
+    isActive: boolean;
+    createdAt: Timestamp;
+    createdBy: string;
+    updatedAt: Timestamp;
+    updatedBy: string;
+}
+
+export type HolidaySource = 'lft' | 'manual';
+
+export interface HolidayDay {
+    date: string;
+    name: string;
+    source: HolidaySource;
+}
+
+export interface HolidayCalendar {
+    year: number;
+    days: HolidayDay[];
+    /** `false` = no hay documento: son los días LFT calculados, sin escribir. */
+    persisted: boolean;
+}
+
+/* ── Quincena de nómina (SPEC 69) ──────────────────────────────────────── */
+
+export type PayrollDayStatus = 'absent' | 'worked';
+
+export interface PayrollDayOverride {
+    status: PayrollDayStatus;
+    note: string | null;
+    by: string;
+    byLabel: string;
+    at: Timestamp;
+}
+
+export type PayrollAdjustmentKind = 'bonus' | 'deduction' | 'advance';
+
+export interface PayrollAdjustment {
+    id: string;
+    kind: PayrollAdjustmentKind;
+    concept: string;
+    /** Positivo; el signo sale de `kind` (el bono suma, descuento y anticipo restan). */
+    amount: number;
+    note: string | null;
+    by: string;
+    byLabel: string;
+    at: Timestamp;
+}
+
+/** `payrollPeriods/{memberId}_{startYmd}`: excepciones y ajustes; nace con la primera. */
+export interface PayrollPeriodDoc {
+    memberId: string;
+    startYmd: string;
+    endYmd: string;
+    status: 'open' | 'paid';
+    dayOverrides: Record<string, PayrollDayOverride>;
+    adjustments: PayrollAdjustment[];
+    activePaymentId: string | null;
+    updatedAt: Timestamp;
+}
+
+/* ── Pago de la quincena (SPEC 70) ─────────────────────────────────────── */
+
+/**
+ * `payrollPayments/{id}`: foto inmutable de lo pagado. Solo cambian los campos
+ * de anulación.
+ */
+export interface PayrollPayment {
+    id: string;
+    memberId: string;
+    memberName: string;
+    kind: PayrollMemberKind;
+    serviceProviderId: string | null;
+    userId: string | null;
+    startYmd: string;
+    endYmd: string;
+    /** Reglas y festivos usados: sustituyen al historial de reglas (SPEC 68). */
+    payRules: PayRules | null;
+    holidays: HolidayDay[];
+    days: unknown[];
+    variable: Array<{ type: string; amount: number; alreadyExpensed: boolean; detail: unknown }>;
+    adjustments: Array<{
+        id: string;
+        kind: PayrollAdjustmentKind;
+        concept: string;
+        amount: number;
+        note: string | null;
+    }>;
+    base: { daysWorked: number; toDate: number; projected: number };
+    variableTotal: number;
+    bonuses: number;
+    deductions: number;
+    advances: number;
+    gross: number;
+    cashToPay: number;
+    expenseAmount: number;
+    branch: CashBranch;
+    cashSessionId: string | null;
+    cashMovementId: string;
+    accruedExpenseId: string | null;
+    note: string | null;
+    paidAt: Timestamp;
+    paidBy: string;
+    paidByLabel: string;
+    status: 'paid' | 'voided';
+    voidedAt: Timestamp | null;
+    voidedBy: string | null;
+    voidedByLabel: string | null;
+    voidReason: string | null;
+    reversalMovementId: string | null;
 }

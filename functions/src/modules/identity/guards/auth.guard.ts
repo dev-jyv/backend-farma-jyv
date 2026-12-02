@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
 import * as admin from 'firebase-admin';
+import { decodePermissionsClaim } from '../../../constants/permissions';
 import { getUserProfile } from '../../../repositories/users.repository';
 import { resolveActiveUserRole } from '../../../services/roles.service';
 import { RolePermission, RoleSummary } from '../../../types';
@@ -44,7 +45,6 @@ const roleFromClaims = (
         typeof roleId !== 'string' ||
         typeof roleSlug !== 'string' ||
         typeof roleName !== 'string' ||
-        !Array.isArray(permissions) ||
         typeof permissionsVersion !== 'number' ||
         roleId !== profile.roleId ||
         permissionsVersion !== profile.permissionsVersion
@@ -52,9 +52,21 @@ const roleFromClaims = (
         return null;
     }
 
+    // Formato compacto (string) o el arreglo legado de tokens emitidos antes del
+    // cambio; ambos van sellados por la misma versión.
+    let decoded: RolePermission[] | null = null;
+    if (typeof permissions === 'string') {
+        decoded = decodePermissionsClaim(permissions);
+    } else if (Array.isArray(permissions)) {
+        decoded = permissions as RolePermission[];
+    }
+    if (!decoded) {
+        return null;
+    }
+
     return {
         role: { id: roleId, name: roleName, slug: roleSlug },
-        permissions: permissions as RolePermission[],
+        permissions: decoded,
     };
 };
 

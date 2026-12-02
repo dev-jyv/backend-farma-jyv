@@ -1,4 +1,5 @@
 import {
+    CashBranch,
     CashMovement,
     CashMovementType,
     ExpenseCategory,
@@ -35,6 +36,8 @@ export const createMovement = async (input: {
     occurredAt?: Date;
     /** Cuenta de la que salió, cuando no salió del cajón. */
     bankAccountId?: string;
+    /** Ausente = farmacia; solo se escribe si viene (SPEC 70). */
+    branch?: CashBranch;
 }): Promise<CashMovement> => {
     const createdAt = now();
     const payload = {
@@ -53,6 +56,7 @@ export const createMovement = async (input: {
         // decidir documento por documento cuál de los dos vale.
         occurredAt: input.occurredAt ? fromDate(input.occurredAt) : createdAt,
         createdAt,
+        ...(input.branch ? { branch: input.branch } : {}),
     };
     const ref = await collection().add(payload);
     return { id: ref.id, ...payload };

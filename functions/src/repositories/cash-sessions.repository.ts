@@ -186,6 +186,11 @@ interface ListCashSessionsFilters {
     adjustmentStatus?: 'pending' | 'approved' | 'rejected';
     /** Autocerrados por revisar (SPEC 63), incluidos los autocierres anteriores a la marca. */
     needsReview?: boolean;
+    /**
+     * `true`: solo los abiertos, por `closedAt == null` y sin rango de fechas
+     * (1 lectura por turno abierto). `false`: solo cerrados, en memoria.
+     */
+    open?: boolean;
     page: number;
     limit: number;
 }
@@ -215,10 +220,17 @@ export const listCashSessions = async (
     if (filters.to) {
         query = query.where('openedAt', '<=', new Date(filters.to));
     }
-    const snapshot = await query.get();
+    const snapshot = filters.open === true
+        ? await collection().where('closedAt', '==', null).get()
+        : await query.get();
     let sessions = snapshot.docs.map(
         (doc) => ({ id: doc.id, ...doc.data() }) as CashSession,
     );
+    if (filters.open === true) {
+        sessions.sort((a, b) => b.openedAt.toMillis() - a.openedAt.toMillis());
+    } else if (filters.open === false) {
+        sessions = sessions.filter((session) => Boolean(session.closedAt));
+    }
     if (filters.openedBy) {
         sessions = sessions.filter((session) => session.openedBy === filters.openedBy);
     }

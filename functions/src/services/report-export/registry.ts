@@ -3,6 +3,7 @@ import { clinicDefinitions } from './definitions/clinic';
 import { complianceDefinitions } from './definitions/compliance';
 import { financialDefinitions } from './definitions/financial';
 import { inventoryDefinitions } from './definitions/inventory';
+import { payrollDefinitions } from './definitions/payroll';
 import { purchasingDefinitions } from './definitions/purchasing';
 import { salesDefinitions } from './definitions/sales';
 import { taxDefinitions } from './definitions/tax-by-product';
@@ -19,6 +20,7 @@ const ALL: ReportDefinition[] = [
     ...clinicDefinitions,
     ...purchasingDefinitions,
     ...taxDefinitions,
+    ...payrollDefinitions,
 ];
 
 export const REPORT_REGISTRY: ReadonlyMap<string, ReportDefinition> = new Map(
