@@ -172,12 +172,12 @@ export interface ReportPreview {
 }
 
 export const buildReportPreview = (
-    definition: Pick<ReportDefinition, 'columns' | 'previewMaxRows'>,
+    definition: Pick<ReportDefinition, 'columns' | 'previewMaxRows' | 'previewTotals'>,
     rows: readonly ReportRow[],
 ): ReportPreview => {
     const maxRows = definition.previewMaxRows ?? REPORT_PREVIEW_MAX_ROWS;
     const totals: Record<string, number> = {};
-    for (const column of definition.columns) {
+    for (const column of definition.previewTotals === false ? [] : definition.columns) {
         if (SUMMABLE_TYPES.includes(column.type)) {
             totals[column.key] = sumColumn(rows, column.key);
         }

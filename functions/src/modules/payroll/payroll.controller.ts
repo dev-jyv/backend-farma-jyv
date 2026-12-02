@@ -51,6 +51,7 @@ export class PayrollController {
     }
 
     @Post('payments/:id/void')
+    @HttpCode(200)
     @RequirePermission('payroll')
     async voidPayment(
         @Param(new ZodValidationPipe(idParamSchema)) params: IdParam,

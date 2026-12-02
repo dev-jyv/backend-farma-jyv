@@ -72,6 +72,8 @@ export const reciboNomina: ReportDefinition = {
         { key: 'detail', header: 'Detalle', type: 'text' },
         { key: 'amount', header: 'Monto', type: 'money' },
     ],
+    // Las filas ya cierran con "Total bruto" y "Efectivo entregado".
+    previewTotals: false,
     authorize: ({ roleSlug, permissions }) => {
         if (!hasPermission(permissions ?? [], 'payroll', 'read', roleSlug)) {
             throw forbidden('No tienes permiso para los recibos de nómina');

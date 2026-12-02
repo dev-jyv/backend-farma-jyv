@@ -70,6 +70,11 @@ export interface ReportDefinition {
      * se queda corto: un reporte por producto que el panel deja buscar.
      */
     previewMaxRows?: number;
+    /**
+     * `false` cuando las filas ya traen sus propios totales (un recibo con
+     * "Total bruto"): sumar la columna los contaría dos veces.
+     */
+    previewTotals?: false;
     load: (context: ExportContext) => Promise<ReportData>;
 }
 

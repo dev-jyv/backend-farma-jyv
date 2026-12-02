@@ -336,7 +336,12 @@ describe('después del pago', () => {
             ACTOR,
             DIA_15,
         );
-        const anulado = await payments.voidPayrollPayment(pago.id, 'Pago equivocado', ACTOR);
+        // Anular no crea un recurso: 200, no el 201 por defecto de un POST.
+        const res = await api.pedir('POST', `/payroll/payments/${pago.id}/void`, 'admin', {
+            reason: 'Pago equivocado',
+        });
+        expect(res.status).toBe(200);
+        const anulado = res.body.data as Awaited<ReturnType<typeof payments.voidPayrollPayment>>;
         expect(anulado).toMatchObject({ status: 'voided', voidReason: 'Pago equivocado' });
 
         const reversa = (
@@ -405,6 +410,8 @@ describe('recibo-nomina', () => {
             -1000,
         );
         expect(preview.rows.at(-1)).toMatchObject({ concept: 'Efectivo entregado', amount: 7300 });
+        // Las filas ya traen sus totales: sumar la columna contaría el bruto dos veces.
+        expect(preview.totals).toEqual({});
         expect(preview.rows.filter((row) => /^2026-12-/.test(String(row.concept)))).toHaveLength(
             13,
         );
