@@ -31,6 +31,38 @@ export const buildAllWritePermissions = (): RolePermission[] =>
     ALL_PERMISSION_AREAS.map((area) => ({ area, level: 'write' as PermissionLevel }));
 
 /**
+ * Formato compacto de los permisos en los custom claims: `"dashboard:w,users:r"`.
+ * Firebase rechaza claims de más de 1000 caracteres (`auth/claims-too-large`) y
+ * el arreglo `{ area, level }` del admin ya los superaba con 24 áreas.
+ */
+export const encodePermissionsClaim = (permissions: RolePermission[]): string =>
+    permissions.map(({ area, level }) => `${area}:${level === 'write' ? 'w' : 'r'}`).join(',');
+
+/**
+ * Inverso de `encodePermissionsClaim`. Cualquier entrada que no se reconozca
+ * invalida el claim completo (`null`): el guard cae entonces a Firestore en vez
+ * de adivinar permisos.
+ */
+export const decodePermissionsClaim = (claim: string): RolePermission[] | null => {
+    if (claim === '') {
+        return [];
+    }
+    const permissions: RolePermission[] = [];
+    for (const entry of claim.split(',')) {
+        const [area, level, extra] = entry.split(':');
+        if (
+            extra !== undefined ||
+            !ALL_PERMISSION_AREAS.includes(area as PermissionArea) ||
+            (level !== 'r' && level !== 'w')
+        ) {
+            return null;
+        }
+        permissions.push({ area: area as PermissionArea, level: level === 'w' ? 'write' : 'read' });
+    }
+    return permissions;
+};
+
+/**
  * Compara dos conjuntos de permisos sin depender del orden en que se guardaron.
  * `updateRole` y `seedSystemRoles` lo usan para decidir si un rol cambió de
  * alcance y hay que subir `permissionsVersion` y reemitir los claims.

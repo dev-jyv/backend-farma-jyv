@@ -9,12 +9,14 @@ import {
 import {
     applyRoleToUser,
     createRole,
+    migrateUsersToRoleIds,
     resolveActiveUserRole,
     rolePermissionsVersion,
     syncRoleUsersClaims,
     syncUserClaims,
     updateRole,
 } from '../src/services/roles.service';
+import { buildAllWritePermissions, decodePermissionsClaim } from '../src/constants/permissions';
 import { RolePermission } from '../src/types';
 
 /**
@@ -90,9 +92,52 @@ describe('syncUserClaims', () => {
             roleId: role.id,
             roleSlug: role.slug,
             roleName: role.name,
-            permissions: ESCRITURA,
+            permissions: 'sales:w,inventory:w',
             permissionsVersion: 4,
         });
+    });
+});
+
+describe('syncUserClaims - tamaño', () => {
+    it('los claims del admin (todas las áreas, escritura) caben en 1000 con holgura', async () => {
+        // Firebase rechaza más de 1000 (`auth/claims-too-large`): el arreglo
+        // `{ area, level }` ya pasaba de 1000 con 24 áreas y tumbaba el alta del admin.
+        const setCustomUserClaims = mockearClaims();
+        const role = {
+            ...(await crearRol(buildAllWritePermissions(), 999)),
+            id: 'x'.repeat(20),
+            name: 'Administrador',
+            slug: 'admin',
+        };
+
+        await syncUserClaims('uid-admin', role);
+
+        const claims = setCustomUserClaims.mock.calls[0][1];
+        expect(JSON.stringify(claims).length).toBeLessThan(700);
+        expect(decodePermissionsClaim(claims.permissions)).toEqual(buildAllWritePermissions());
+    });
+});
+
+describe('migrateUsersToRoleIds', () => {
+    it('no sella el perfil si la escritura de claims falla', async () => {
+        // Sellar el perfil antes de los claims dejaba la migración a medias si
+        // `setCustomUserClaims` fallaba: perfil con versión nueva y claims sin
+        // reemitir. Claims primero, perfil después.
+        const role = await crearRol(ESCRITURA, 3);
+        const uid = await crearUsuarioDelRol(role.id, 1);
+        // Solo falla este usuario: el resto de la colección puede migrar normal.
+        jest.spyOn(admin, 'auth').mockReturnValue({
+            setCustomUserClaims: jest.fn((target: string) =>
+                target === uid
+                    ? Promise.reject(new Error('auth/claims-too-large'))
+                    : Promise.resolve(),
+            ),
+        } as unknown as admin.auth.Auth);
+
+        await expect(migrateUsersToRoleIds({} as never)).rejects.toThrow('auth/claims-too-large');
+
+        const doc = await admin.firestore().collection('users').doc(uid).get();
+        expect(doc.data()).toMatchObject({ permissionsVersion: 1 });
     });
 });
 
@@ -124,7 +169,7 @@ describe('updateRole - versionado de permisos', () => {
         expect(rolePermissionsVersion(actualizado!)).toBe(2);
         expect(setCustomUserClaims).toHaveBeenCalledWith(
             uid,
-            expect.objectContaining({ permissions: LECTURA, permissionsVersion: 2 }),
+            expect.objectContaining({ permissions: 'sales:r', permissionsVersion: 2 }),
         );
         // El perfil tiene que quedar sellado con la versión nueva; si se queda en
         // la 1, el guard descarta para siempre unos claims que sí son correctos.
