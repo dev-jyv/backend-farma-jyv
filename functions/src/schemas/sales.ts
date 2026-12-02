@@ -445,7 +445,7 @@ export const reportPeriodQuerySchema = withMaxSpan(z.object({
 
 /** Resumen semanal o mensual; `anchor` es cualquier día del periodo (por defecto hoy). */
 export const businessSummaryQuerySchema = z.object({
-    period: z.enum(['week', 'month']).default('week'),
+    period: z.enum(['week', 'fortnight', 'month']).default('week'),
     /** `all` (default) devuelve las dos ramas; `pharmacy`/`services` recortan a una. */
     scope: z.enum(['all', 'pharmacy', 'services']).default('all'),
     anchor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inválida (YYYY-MM-DD)').optional(),
