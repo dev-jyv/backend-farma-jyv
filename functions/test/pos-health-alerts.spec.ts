@@ -229,7 +229,7 @@ describe('checkSilentDevices (revisión horaria)', () => {
         expect(primera.alerted).toEqual(['caja-01']);
         expect(enviar).toHaveBeenCalledTimes(1);
         const [correo] = correos();
-        expect(correo.subject).toMatch(/^Caja MOSTRADOR-1 sin sincronizar desde \d{2}:\d{2}$/);
+        expect(correo.subject).toMatch(/^Caja MOSTRADOR-1 sin sincronizar desde (\d{2}\/\d{2} )?\d{2}:\d{2}$/);
         expect(correo.html).toContain('MOSTRADOR-1');
         expect(correo.html).toContain('Ventas pendientes de subir');
         expect(correo.html).toContain('>4<');
