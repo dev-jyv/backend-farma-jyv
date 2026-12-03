@@ -42,7 +42,7 @@ Las líneas citadas corresponden al código a la fecha de la auditoría.
 - **Dónde:** `back: schemas/sales.ts:241` (`items: z.array(createSaleSchema)`) y `modules/sales/sales.controller.ts:106`.
 - **Escenario:** basta una venta con un error de validación para que todo el lote devuelva 400 y la cola de esa caja se atore en cada sync. Por ejemplo:
   - un descuento con más de 2 decimales;
-  - una cédula que no tiene 7 u 8 dígitos;
+  - una cédula que no tiene de 6 a 8 dígitos;
   - un RFC inválido;
   - `unitPrice: 0`;
   - más de 100 partidas.

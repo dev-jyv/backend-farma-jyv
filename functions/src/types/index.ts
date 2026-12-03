@@ -2297,7 +2297,7 @@ export interface PharmacyService {
 export interface ServiceProvider {
     id: string;
     name: string;
-    /** Cédula profesional mexicana: 7 u 8 dígitos, la misma validación que la receta. */
+    /** Cédula profesional mexicana: 6 a 8 dígitos, la misma validación que la receta. */
     license?: string;
     /** Porcentaje 0..100 por omisión; **el servicio manda** si define el suyo. */
     defaultCommissionRate?: number;

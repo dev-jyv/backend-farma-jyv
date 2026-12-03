@@ -42,11 +42,11 @@ const commissionRateSchema = z
     .min(0, 'La comisión no puede ser negativa')
     .max(100, 'La comisión no puede exceder 100%');
 
-/** Cédula profesional mexicana: 7 u 8 dígitos, la misma regla que usa la receta. */
+/** Cédula profesional mexicana: 6 a 8 dígitos, la misma regla que usa la receta. */
 const licenseSchema = z
     .string()
     .trim()
-    .regex(/^\d{7,8}$/, 'La cédula profesional debe tener 7 u 8 dígitos');
+    .regex(/^\d{6,8}$/, 'La cédula profesional debe tener de 6 a 8 dígitos');
 
 const serviceCode = z.string().trim()
     .min(1, 'La clave es obligatoria')

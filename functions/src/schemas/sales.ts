@@ -20,11 +20,11 @@ const nullable = <T extends z.ZodTypeAny>(schema: T) =>
 
 export const salePrescriptionSchema = z.object({
     doctorName: z.string().trim().min(1).max(120),
-    /** Cédula profesional mexicana: 7 u 8 dígitos. */
+    /** Cédula profesional mexicana: 6 a 8 dígitos. */
     doctorLicense: z
         .string()
         .trim()
-        .regex(/^\d{7,8}$/, 'La cédula profesional debe tener 7 u 8 dígitos'),
+        .regex(/^\d{6,8}$/, 'La cédula profesional debe tener de 6 a 8 dígitos'),
     folio: z.string().trim().min(1).max(40).optional(),
     providerId: z.string().trim().min(1).max(128).optional(),
     complete: z.boolean().optional(),

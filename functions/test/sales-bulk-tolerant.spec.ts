@@ -438,7 +438,7 @@ describe('SPEC 48 — POST /sales/bulk tolerante', () => {
         expect(data[1]).toEqual({
             ok: false,
             code: 'VALIDATION',
-            error: expect.stringContaining('La cédula profesional debe tener 7 u 8 dígitos'),
+            error: expect.stringContaining('La cédula profesional debe tener de 6 a 8 dígitos'),
             retryable: false,
         });
         expect(data[2]).toMatchObject({ ok: true });
