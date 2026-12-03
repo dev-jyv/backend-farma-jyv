@@ -231,11 +231,11 @@ export const requiresIdempotencyKey = (): boolean =>
 export const getOpenRouterApiKey = (): string | null => readSecret(OPENROUTER_API_KEY);
 
 export const getOpenRouterVisionModel = (): string =>
-    process.env.OPENROUTER_VISION_MODEL?.trim() || 'google/gemini-2.5-flash';
+    process.env.OPENROUTER_VISION_MODEL?.trim() || 'deepseek/deepseek-v4.1-flash-1017';
 
 /** Modelo del asistente de análisis; tiene que soportar llamadas a herramientas. */
 export const getOpenRouterChatModel = (): string =>
-    process.env.OPENROUTER_CHAT_MODEL?.trim() || 'google/gemini-2.5-flash';
+    process.env.OPENROUTER_CHAT_MODEL?.trim() || 'deepseek/deepseek-v4.1-flash-1017';
 
 export const getOpenRouterEmbedModel = (): string =>
     process.env.OPENROUTER_EMBED_MODEL?.trim() || 'openai/text-embedding-3-small';
