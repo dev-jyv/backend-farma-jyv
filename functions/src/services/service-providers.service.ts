@@ -65,6 +65,7 @@ export const createServiceProvider = async (input: {
     name: string;
     license?: string;
     defaultCommissionRate?: number;
+    prescriptionCommissionRate?: number;
 }): Promise<ServiceProvider> => {
     const name = input.name.trim();
     if (!name) {
@@ -75,6 +76,7 @@ export const createServiceProvider = async (input: {
         name,
         license: input.license?.trim(),
         defaultCommissionRate: input.defaultCommissionRate,
+        prescriptionCommissionRate: input.prescriptionCommissionRate,
         isActive: true,
     });
 };
@@ -85,6 +87,7 @@ export const updateServiceProvider = async (
         name?: string;
         license?: string;
         defaultCommissionRate?: number;
+        prescriptionCommissionRate?: number;
         isActive?: boolean;
     },
 ): Promise<ServiceProvider> => {
@@ -97,6 +100,7 @@ export const updateServiceProvider = async (
         name: input.name?.trim(),
         license: input.license?.trim(),
         defaultCommissionRate: input.defaultCommissionRate,
+        prescriptionCommissionRate: input.prescriptionCommissionRate,
         isActive: input.isActive,
     });
 };

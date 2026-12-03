@@ -15,7 +15,9 @@ import {
     SaleItemPromotion,
     SaleLineItem,
     SalePrescription,
+    SalePrescriptionCommission,
     SaleReviewKind,
+    ServiceProvider,
     SaleStockReviewItem,
     SALE_REVIEW_FILTERS,
     isSaleProductItem,
@@ -98,6 +100,38 @@ interface SaleServiceItemInput {
     /** Doctor del catálogo `serviceProviders`, **no** un uid del sistema. */
     providerId?: string | null;
 }
+
+
+/** Tasa por receta completa cuando el doctor no tiene la suya. */
+export const DEFAULT_PRESCRIPTION_COMMISSION_RATE = 5;
+
+/**
+ * Comisión por receta completa: tasa del doctor sobre la base **sin impuestos**
+ * de las partidas de mercancía (los servicios ya tienen su propia comisión).
+ * `null` sin doctor activo o sin mercancía.
+ */
+export const prescriptionCommissionFor = (
+    provider: Pick<
+        ServiceProvider, 'id' | 'name' | 'isActive' | 'prescriptionCommissionRate'
+    > | null,
+    productItems: Array<{ taxes?: { base: number } }>,
+): SalePrescriptionCommission | null => {
+    if (!provider?.isActive) {
+        return null;
+    }
+    const baseCents = productItems.reduce((sum, item) => sum + toCents(item.taxes?.base ?? 0), 0);
+    if (baseCents <= 0) {
+        return null;
+    }
+    const rate = provider.prescriptionCommissionRate ?? DEFAULT_PRESCRIPTION_COMMISSION_RATE;
+    return {
+        providerId: provider.id,
+        providerName: provider.name,
+        rate,
+        base: fromCents(baseCents),
+        amount: fromCents(Math.round((baseCents * rate) / 100)),
+    };
+};
 
 export type SaleItemInput = SaleProductItemInput | SaleServiceItemInput;
 
@@ -1357,7 +1391,14 @@ const applySale = async (input: {
             doctorName: input.prescription.doctorName.trim(),
             doctorLicense: input.prescription.doctorLicense.trim(),
             folio: input.prescription.folio?.trim(),
+            ...(input.prescription.providerId ? { providerId: input.prescription.providerId } : {}),
+            ...(input.prescription.complete ? { complete: true } : {}),
         }
+        : null;
+    // Receta completa con doctor registrado: comisión al doctor. Un doctor que ya
+    // no existe o está de baja **no rechaza** la venta (ya se cobró): solo no hay comisión.
+    const prescriptionProvider = prescription?.complete && prescription.providerId
+        ? await serviceProvidersRepo.getServiceProviderById(prescription.providerId)
         : null;
 
     const saleDiscountAmount = Math.min(
@@ -1446,6 +1487,7 @@ const applySale = async (input: {
     // `saleItems`, no copias: lo que se les escriba sigue viéndose en el documento.
     const productItems = saleItems.filter(isSaleProductItem);
     const serviceItems = saleItems.filter(isSaleServiceItem);
+    const prescriptionCommission = prescriptionCommissionFor(prescriptionProvider, productItems);
 
     // El tope es para el descuento **manual**: el de una promoción lo decidió la
     // gerencia al darla de alta, y un 2x1 (50%) no debe pedir un administrador.
@@ -1885,7 +1927,11 @@ const applySale = async (input: {
             controlledGroups: controlled.groups,
             hasServices: serviceItems.length > 0,
             serviceIds: [...new Set(serviceItems.map((item) => item.serviceId))],
-            providerIds: [...commissionByProviderCents.keys()],
+            providerIds: [...new Set([
+                ...commissionByProviderCents.keys(),
+                ...(prescriptionCommission ? [prescriptionCommission.providerId] : []),
+            ])],
+            prescriptionCommission,
             commissionTotal: fromCents(commissionTotalCents),
             commissionByProvider: Object.fromEntries(
                 [...commissionByProviderCents].map(([providerId, cents]) => [

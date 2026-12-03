@@ -147,12 +147,15 @@ export const createServiceProviderSchema = z.object({
     license: licenseSchema.optional(),
     /** El servicio manda; esto solo aplica cuando el servicio no define su tasa. */
     defaultCommissionRate: commissionRateSchema.optional(),
+    /** Comisión por receta completa; sin valor aplica el 5 % por omisión. */
+    prescriptionCommissionRate: commissionRateSchema.optional(),
 });
 
 export const updateServiceProviderSchema = z.object({
     name: providerName.optional(),
     license: licenseSchema.optional(),
     defaultCommissionRate: commissionRateSchema.optional(),
+    prescriptionCommissionRate: commissionRateSchema.optional(),
     isActive: z.boolean().optional(),
 });
 
