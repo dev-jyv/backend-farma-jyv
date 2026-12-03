@@ -168,12 +168,12 @@ describe('createServiceProviderSchema - cédula profesional', () => {
         expect(doctor().success).toBe(true);
     });
 
-    it.each(['1234567', '12345678'])('acepta la cédula de %s dígitos', (license) => {
+    it.each(['123456', '1234567', '12345678'])('acepta la cédula %s (6 a 8 dígitos)', (license) => {
         expect(doctor({ license }).success).toBe(true);
     });
 
     it.each([
-        ['seis dígitos', '123456'],
+        ['cinco dígitos', '12345'],
         ['nueve dígitos', '123456789'],
         ['con letras', '12345AB'],
         ['vacía', ''],
