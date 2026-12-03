@@ -72,8 +72,14 @@ export interface ServiceCommissionsDetail {
         net: number;
         commissionRate: number;
         commission: number;
+        /** `prescription` = comisión por receta completa (base sin impuestos de la mercancía). */
+        kind?: 'service' | 'prescription';
     }>;
 }
+
+/** Id y nombre con que la receta completa aparece en `byService`. */
+export const PRESCRIPTION_COMMISSION_SERVICE_ID = 'prescription';
+export const PRESCRIPTION_COMMISSION_LABEL = 'Receta completa';
 
 /** Mismo neto que `getCommissionsByProvider` (`analytics.service.ts`). */
 const serviceNetCents = (item: { netAmount?: number; subtotal: number; discountAmount: number }) =>
@@ -94,6 +100,8 @@ export const resolveNames = async (uids: string[]): Promise<Map<string, string>>
 /**
  * Comisiones de servicios del doctor: misma consulta y misma regla que
  * `GET /reports/commissions?providerId=` (anuladas fuera, solo sus partidas).
+ * Suma también sus recetas completas (`sale.prescriptionCommission`): la venta
+ * lo lleva en `providerIds`, así que sale en la misma consulta.
  */
 const serviceCommissions = async (ctx: VariablePayContext): Promise<VariablePayResult> => {
     const providerId = ctx.member.serviceProviderId;
@@ -121,6 +129,38 @@ const serviceCommissions = async (ctx: VariablePayContext): Promise<VariablePayR
         saleBusinessAt(a).toMillis() - saleBusinessAt(b).toMillis());
     for (const sale of ordered) {
         const businessAt = saleBusinessAt(sale);
+        const rx = sale.prescriptionCommission;
+        if (rx && rx.providerId === providerId) {
+            const rxNet = toCents(rx.base);
+            const rxCommission = toCents(rx.amount);
+            servicesCount += 1;
+            netCents += rxNet;
+            commissionCents += rxCommission;
+            activeDates.add(getZonedYmd(businessAt.toMillis(), REPORTS_TIME_ZONE));
+            lines.push({
+                saleId: sale.id,
+                folio: sale.folio,
+                businessAt: businessAt.toDate().toISOString(),
+                cashierName: names.get(sale.cashierId) ?? null,
+                serviceName: PRESCRIPTION_COMMISSION_LABEL,
+                quantity: 1,
+                net: fromCents(rxNet),
+                commissionRate: rx.rate,
+                commission: fromCents(rxCommission),
+                kind: 'prescription',
+            });
+            const entry = byService.get(PRESCRIPTION_COMMISSION_SERVICE_ID) ?? {
+                serviceId: PRESCRIPTION_COMMISSION_SERVICE_ID,
+                serviceName: PRESCRIPTION_COMMISSION_LABEL,
+                servicesCount: 0,
+                netCents: 0,
+                commissionCents: 0,
+            };
+            entry.servicesCount += 1;
+            entry.netCents += rxNet;
+            entry.commissionCents += rxCommission;
+            byService.set(PRESCRIPTION_COMMISSION_SERVICE_ID, entry);
+        }
         for (const item of sale.items.filter(isSaleServiceItem)) {
             if (item.providerId !== providerId) {
                 continue;

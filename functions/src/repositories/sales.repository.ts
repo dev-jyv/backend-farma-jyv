@@ -82,6 +82,8 @@ const mapSale = (id: string, data: FirebaseFirestore.DocumentData): Sale => {
         customerName: (data.customerName as string | null) ?? null,
         prescription: (data.prescription as Sale['prescription']) ?? null,
         prescriptionRetained: Boolean(data.prescriptionRetained),
+        prescriptionCommission:
+            (data.prescriptionCommission as Sale['prescriptionCommission']) ?? null,
         controlledGroups: (data.controlledGroups as Sale['controlledGroups']) ?? [],
         // Partición farmacia/servicios con **defaults de compatibilidad**, los
         // mismos que usa `listSalesForSession` para el corte: una venta anterior

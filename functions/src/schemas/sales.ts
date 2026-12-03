@@ -26,6 +26,8 @@ export const salePrescriptionSchema = z.object({
         .trim()
         .regex(/^\d{7,8}$/, 'La cédula profesional debe tener 7 u 8 dígitos'),
     folio: z.string().trim().min(1).max(40).optional(),
+    providerId: z.string().trim().min(1).max(128).optional(),
+    complete: z.boolean().optional(),
 });
 
 export const saleBillingSchema = z.object({

@@ -132,6 +132,8 @@ export const sembrarVenta = async (input: {
         commissionAmount: number;
     }>;
     voided?: boolean;
+    /** Comisión por receta completa (`sale.prescriptionCommission`). */
+    prescriptionCommission?: { providerId: string; rate: number; base: number; amount: number };
 }): Promise<string> => {
     folio += 1;
     const services = (input.services ?? []).map((service) => ({
@@ -163,7 +165,13 @@ export const sembrarVenta = async (input: {
         paymentMethod: 'cash',
         cashierId: input.cashierId ?? 'uid-cajero',
         cashSessionId: null,
-        providerIds: [...new Set(services.map((item) => item.providerId).filter(Boolean))],
+        providerIds: [...new Set([
+            ...services.map((item) => item.providerId),
+            input.prescriptionCommission?.providerId,
+        ].filter(Boolean))],
+        prescriptionCommission: input.prescriptionCommission
+            ? { providerName: 'Doctor', ...input.prescriptionCommission }
+            : null,
         voidedAt: input.voided ? at : null,
         createdAt: at,
         businessAt: at,

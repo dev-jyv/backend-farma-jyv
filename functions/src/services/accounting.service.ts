@@ -475,6 +475,8 @@ const buildStatement = async (
         ivaCents += toCents(sale.taxSummary?.ivaTotal ?? 0);
         iepsCents += toCents(sale.taxSummary?.iepsTotal ?? 0);
         commissionCents += toCents(sale.commissionTotal ?? 0);
+        // Receta completa: también es comisión de doctores (va aparte de la rama de servicios).
+        commissionCents += toCents(sale.prescriptionCommission?.amount ?? 0);
 
         for (const item of sale.items) {
             if (isSaleProductItem(item)) {

@@ -771,3 +771,111 @@ describe('sale-returns - los servicios no se devuelven', () => {
         expect((await batchesRepo.getBatchById(lote.id))!.quantity).toBe(4);
     });
 });
+
+describe('createSale - comisión por receta completa', () => {
+    const receta = (providerId: string, complete = true) => ({
+        doctorName: 'Dra. Karen',
+        doctorLicense: '12345678',
+        providerId,
+        complete,
+    });
+
+    it('5 % por omisión sobre la base sin impuestos; el doctor entra a providerIds', async () => {
+        const cajero = unique('cajero');
+        const producto = await crearProducto({ salePrice: 100 });
+        await surtir(producto.id, 5);
+        const turno = await abrirTurno(cajero);
+        const doctor = await crearDoctor();
+
+        const venta = await salesService.createSale({
+            items: [{ productId: producto.id, quantity: 2 }],
+            paymentMethod: 'cash',
+            amountReceived: 200,
+            cashSessionId: turno.id,
+            cashierId: cajero,
+            prescription: receta(doctor.id),
+        });
+
+        // $200 con IVA 16 % → base 172.41; 5 % = 8.62.
+        expect(venta.prescriptionCommission).toEqual({
+            providerId: doctor.id,
+            providerName: doctor.name,
+            rate: 5,
+            base: 172.41,
+            amount: 8.62,
+        });
+        expect(venta.providerIds).toEqual([doctor.id]);
+        // La rama de servicios no cambia.
+        expect(venta.commissionTotal).toBe(0);
+        expect(venta.prescription).toMatchObject({ providerId: doctor.id, complete: true });
+    });
+
+    it('usa la tasa del doctor y no cuenta los servicios del ticket', async () => {
+        const cajero = unique('cajero');
+        const producto = await crearProducto({ salePrice: 116 });
+        await surtir(producto.id, 5);
+        const turno = await abrirTurno(cajero);
+        const doctor = await crearDoctor({ prescriptionCommissionRate: 10 });
+        const servicio = await crearServicio({ price: 300 });
+
+        const venta = await salesService.createSale({
+            items: [
+                { productId: producto.id, quantity: 1 },
+                { kind: 'service', serviceId: servicio.id, quantity: 1, providerId: doctor.id },
+            ],
+            paymentMethod: 'cash',
+            amountReceived: 416,
+            cashSessionId: turno.id,
+            cashierId: cajero,
+            prescription: receta(doctor.id),
+        });
+
+        expect(venta.prescriptionCommission).toMatchObject({ rate: 10, base: 100, amount: 10 });
+        expect(venta.providerIds).toEqual([doctor.id]);
+    });
+
+    it('sin completa, sin doctor o con el doctor de baja: sin comisión ni rechazo', async () => {
+        const cajero = unique('cajero');
+        const producto = await crearProducto({ salePrice: 100 });
+        await surtir(producto.id, 10);
+        const turno = await abrirTurno(cajero);
+        const doctor = await crearDoctor();
+        const deBaja = await crearDoctor();
+        await serviceProvidersService.updateServiceProvider(deBaja.id, { isActive: false });
+
+        const vender = (prescription: Record<string, unknown>) =>
+            salesService.createSale({
+                items: [{ productId: producto.id, quantity: 1 }],
+                paymentMethod: 'cash',
+                amountReceived: 100,
+                cashSessionId: turno.id,
+                cashierId: cajero,
+                prescription: prescription as never,
+            });
+
+        for (const venta of [
+            await vender(receta(doctor.id, false)),
+            await vender({ doctorName: 'Dr. Externo', doctorLicense: '1234567', complete: true }),
+            await vender(receta(deBaja.id)),
+        ]) {
+            expect(venta.prescriptionCommission).toBeNull();
+            expect(venta.providerIds).toEqual([]);
+        }
+    });
+
+    it('el esquema acepta providerId y complete en la receta', () => {
+        const parsed = createSaleSchema.safeParse({
+            items: [{ productId: 'p1', quantity: 1 }],
+            paymentMethod: 'cash',
+            amountReceived: 100,
+            cashSessionId: 'turno-1',
+            prescription: {
+                doctorName: 'Dra. K',
+                doctorLicense: '1234567',
+                providerId: 'd1',
+                complete: true,
+            },
+        });
+        expect(parsed.success).toBe(true);
+    });
+});

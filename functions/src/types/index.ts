@@ -429,6 +429,24 @@ export interface SalePrescription {
     doctorName: string;
     doctorLicense: string;
     folio?: string;
+    /** Doctor registrado (`serviceProviders`) que firmó la receta, si se eligió de la lista. */
+    providerId?: string;
+    /** La cajera marcó que el cliente surtió la receta completa: genera comisión al doctor. */
+    complete?: boolean;
+}
+
+/**
+ * Comisión por receta completa: tasa del doctor (5 % por omisión) sobre la base
+ * sin impuestos de las partidas de mercancía. Congelada al registrar la venta.
+ */
+export interface SalePrescriptionCommission {
+    providerId: string;
+    providerName: string;
+    /** Porcentaje 0..100. */
+    rate: number;
+    /** Σ base sin impuestos de las partidas de mercancía. */
+    base: number;
+    amount: number;
 }
 
 /**
@@ -1481,6 +1499,11 @@ export interface Sale {
     commissionTotal?: number;
     /** Comisión por doctor, ya sumada por partida. */
     commissionByProvider?: Record<string, number>;
+    /**
+     * Comisión por receta completa. Va aparte de `commissionTotal` (que es de la
+     * rama de servicios); el doctor sí entra en `providerIds` para la nómina.
+     */
+    prescriptionCommission?: SalePrescriptionCommission | null;
     /** Σ del importe neto de las partidas de mercancía; `total` si no hubo servicios. */
     pharmacyTotal?: number;
     /** Σ del importe neto de las partidas de servicio; 0 si no hubo. */
@@ -2278,6 +2301,8 @@ export interface ServiceProvider {
     license?: string;
     /** Porcentaje 0..100 por omisión; **el servicio manda** si define el suyo. */
     defaultCommissionRate?: number;
+    /** Porcentaje 0..100 por receta completa; sin valor aplica 5 (`sales.service.ts`). */
+    prescriptionCommissionRate?: number;
     isActive: boolean;
     createdAt: Timestamp;
     updatedAt: Timestamp;

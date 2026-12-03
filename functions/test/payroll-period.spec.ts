@@ -279,6 +279,53 @@ describe('comisiones y ajustes', () => {
         expect(period.days.find((day) => day.date === '2026-12-04')?.hasActivity).toBe(false);
     });
 
+    it('suma las recetas completas del doctor como renglón "Receta completa"', async () => {
+        const { memberId, providerId } = await crearDoctor();
+        const otro = await crearDoctorCatalogo('Dr. Otro');
+        await sembrarVenta({
+            ymd: '2026-12-03',
+            pharmacyTotal: 232,
+            services: [{ providerId, net: 500, commissionAmount: 150 }],
+            prescriptionCommission: { providerId, rate: 5, base: 200, amount: 10 },
+        });
+        await sembrarVenta({
+            ymd: '2026-12-04',
+            pharmacyTotal: 116,
+            prescriptionCommission: { providerId, rate: 5, base: 100, amount: 5 },
+        });
+        await sembrarVenta({
+            ymd: '2026-12-05',
+            voided: true,
+            pharmacyTotal: 116,
+            prescriptionCommission: { providerId, rate: 5, base: 100, amount: 5 },
+        });
+        await sembrarVenta({
+            ymd: '2026-12-05',
+            pharmacyTotal: 116,
+            prescriptionCommission: { providerId: otro, rate: 5, base: 100, amount: 5 },
+        });
+
+        const period = await payroll.getPayrollPeriod(memberId, {
+            anchor: '2026-12-01',
+            ...DESPUES,
+        });
+
+        expect(period.variable[0]).toMatchObject({ type: 'serviceCommissions', amount: 165 });
+        const detail = period.variable[0].detail as payroll.ServiceCommissionsDetail;
+        expect(detail).toMatchObject({ servicesCount: 3, net: 800, commission: 165 });
+        const receta = detail.byService.find(
+            (entry) => entry.serviceId === payroll.PRESCRIPTION_COMMISSION_SERVICE_ID,
+        );
+        expect(receta).toMatchObject({
+            serviceName: 'Receta completa',
+            servicesCount: 2,
+            net: 300,
+            commission: 15,
+        });
+        expect(detail.lines.filter((line) => line.kind === 'prescription')).toHaveLength(2);
+        expect(period.days.find((day) => day.date === '2026-12-04')?.hasActivity).toBe(true);
+    });
+
     it('bono 300, descuento 100, anticipo 1,000: 6,300 + comisión + 300 − 100 − 1000', async () => {
         const { memberId, providerId } = await crearDoctor();
         await sembrarVenta({
