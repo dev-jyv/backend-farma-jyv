@@ -30,7 +30,7 @@ const mockFetch = (status: number, body: unknown): void => {
 };
 
 const chatResponse = (content: unknown) => ({
-    model: 'google/gemini-2.5-flash',
+    model: 'deepseek/deepseek-v4.1-flash-1017',
     choices: [{ message: { content } }],
 });
 
@@ -179,14 +179,14 @@ describe('extractInvoiceData', () => {
 
         const result = await extractInvoiceData(file('image/png'));
 
-        expect(result.model).toBe('google/gemini-2.5-flash');
+        expect(result.model).toBe('deepseek/deepseek-v4.1-flash-1017');
         expect(result.data.documentType).toBe('invoice');
         const [call] = calls;
         expect(call.url).toBe('https://openrouter.ai/api/v1/chat/completions');
         const headers = call.init.headers as Record<string, string>;
         expect(headers.Authorization).toBe('Bearer sk-or-test');
         expect(call.body).toMatchObject({
-            model: 'google/gemini-2.5-flash',
+            model: 'deepseek/deepseek-v4.1-flash-1017',
             temperature: 0,
             response_format: { type: 'json_schema', json_schema: { strict: true } },
             provider: { require_parameters: true },
