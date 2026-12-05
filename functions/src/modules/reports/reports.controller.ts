@@ -2,6 +2,7 @@ import { Controller, Get, Query } from '@nestjs/common';
 import { z } from 'zod';
 import {
     businessSummaryQuerySchema,
+    paymentTotalsQuerySchema,
     commissionsQuerySchema,
     dashboardChartsQuerySchema,
     deadStockQuerySchema,
@@ -11,12 +12,14 @@ import {
 } from '../../schemas';
 import * as analyticsService from '../../services/analytics.service';
 import * as businessSummaryService from '../../services/business-summary.service';
+import * as paymentTotalsService from '../../services/payment-totals.service';
 import * as dashboardChartsService from '../../services/dashboard-charts.service';
 import * as insightsService from '../../services/insights.service';
 import { RequirePermission } from '../identity/decorators/require-permission.decorator';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 
 type BusinessSummaryQuery = z.infer<typeof businessSummaryQuerySchema>;
+type PaymentTotalsQuery = z.infer<typeof paymentTotalsQuerySchema>;
 type ReportPeriodQuery = z.infer<typeof reportPeriodQuerySchema>;
 type DeadStockQuery = z.infer<typeof deadStockQuerySchema>;
 type CommissionsQuery = z.infer<typeof commissionsQuerySchema>;
@@ -92,6 +95,20 @@ export class ReportsController {
         @Query(new ZodValidationPipe(commissionsQuerySchema)) query: CommissionsQuery,
     ) {
         const data = await analyticsService.getCommissionsByProvider(query);
+        return { data };
+    }
+
+    /**
+     * Cobrado del periodo por rama (farmacia / consultorio) y forma de pago, y
+     * unidades vendidas de cada rama. Sale de `dailyStats` (una lectura por día),
+     * así que acepta un año o todo el histórico; ventas brutas sin anuladas.
+     */
+    @Get('payment-totals')
+    @RequirePermission('dashboard', 'read')
+    async paymentTotals(
+        @Query(new ZodValidationPipe(paymentTotalsQuerySchema)) query: PaymentTotalsQuery,
+    ) {
+        const data = await paymentTotalsService.getPaymentTotals(query);
         return { data };
     }
 

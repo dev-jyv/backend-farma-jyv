@@ -714,3 +714,16 @@ export const reportPdfExportQuerySchema = reportExportQuerySchema.extend({
         }),
     }).default('pdf'),
 });
+
+/**
+ * Totales de cobro del dashboard: días locales inclusivos, sin tope de rango
+ * (sale de `dailyStats`, una lectura por día). Sin `from`, desde el inicio; sin
+ * `to`, hasta hoy.
+ */
+export const paymentTotalsQuerySchema = z.object({
+    from: ymdDate.optional(),
+    to: ymdDate.optional(),
+}).refine((data) => !data.from || !data.to || data.from <= data.to, {
+    message: 'La fecha inicial no puede ser posterior a la final',
+    path: ['from'],
+});

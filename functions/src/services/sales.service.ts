@@ -49,6 +49,7 @@ import * as pharmacyServicesRepo from '../repositories/pharmacy-services.reposit
 import * as serviceProvidersRepo from '../repositories/service-providers.repository';
 import * as salesRepo from '../repositories/sales.repository';
 import * as dailyStatsRepo from '../repositories/daily-stats.repository';
+import { saleStatsBreakdown } from '../utils/sale-stats';
 import * as cashSessionsRepo from '../repositories/cash-sessions.repository';
 import * as customersRepo from '../repositories/customers.repository';
 import * as promotionsRepo from '../repositories/promotions.repository';
@@ -2010,7 +2011,11 @@ const applySale = async (input: {
         transaction.set(saleRef, saleData);
         dailyStatsRepo.applySaleDelta(
             transaction,
-            { createdAt: businessAt.toDate(), totalCents: toCents(saleData.total) },
+            {
+                createdAt: businessAt.toDate(),
+                totalCents: toCents(saleData.total),
+                breakdown: saleStatsBreakdown(saleData),
+            },
             1,
         );
         return { id: saleRef.id, ...saleData };
@@ -2485,6 +2490,7 @@ const applyVoid = async (
             {
                 createdAt: saleBusinessAt(existing).toDate(),
                 totalCents: toCents(existing.total),
+                breakdown: saleStatsBreakdown(existing),
             },
             -1,
         );
