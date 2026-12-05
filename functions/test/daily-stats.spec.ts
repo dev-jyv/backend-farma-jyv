@@ -5,6 +5,7 @@ import * as dailyStatsRepo from '../src/repositories/daily-stats.repository';
 import * as productsRepo from '../src/repositories/products.repository';
 import * as dailyStatsService from '../src/services/daily-stats.service';
 import * as dashboardCharts from '../src/services/dashboard-charts.service';
+import * as paymentTotals from '../src/services/payment-totals.service';
 import * as salesReports from '../src/services/sales-reports.service';
 import * as salesService from '../src/services/sales.service';
 import { toTimestamp } from '../src/utils/firestore';
@@ -76,6 +77,92 @@ describe('dailyStats', () => {
 
         expect(await todayStats()).toMatchObject({ salesTotalCents: 2500, salesCount: 1 });
         expect(await dailyStatsService.diffDailyStats()).toEqual([]);
+    });
+
+    it('la venta suma su desglose al día y la anulación lo resta', async () => {
+        const before = await todayStats();
+        const sale = await sellOne(40);
+        const after = await todayStats();
+
+        expect((after?.pharmacyCents ?? 0) - (before?.pharmacyCents ?? 0)).toBe(
+            toCentsOf(sale.total),
+        );
+        expect((after?.pharmacyCashCents ?? 0) - (before?.pharmacyCashCents ?? 0)).toBe(
+            toCentsOf(sale.total),
+        );
+        expect((after?.productUnits ?? 0) - (before?.productUnits ?? 0)).toBe(1);
+        expect(after?.pharmacyCardCents).toBe(before?.pharmacyCardCents ?? 0);
+
+        await salesService.voidSale(sale.id, 'admin-user', 'admin');
+        const voided = await todayStats();
+        expect(voided?.pharmacyCashCents).toBe(before?.pharmacyCashCents ?? 0);
+        expect(voided?.productUnits).toBe(before?.productUnits ?? 0);
+        expect(await dailyStatsService.diffDailyStats()).toEqual([]);
+    });
+
+    it('un día sin desglose es diferencia y el rebuild lo completa', async () => {
+        await sellOne(15);
+        const stored = await todayStats();
+        await dailyStatsRepo.setDay({
+            ymd: today(),
+            salesTotalCents: stored!.salesTotalCents,
+            salesCount: stored!.salesCount,
+        });
+
+        expect((await dailyStatsService.diffDailyStats()).map((diff) => diff.ymd)).toEqual([
+            today(),
+        ]);
+        await dailyStatsService.rebuildDailyStats();
+        expect(await todayStats()).toEqual(stored);
+    });
+
+    it('los totales de cobro salen de dailyStats, con el rango inclusivo', async () => {
+        await dailyStatsRepo.setDay({
+            ymd: '2032-02-01',
+            salesTotalCents: 30000,
+            salesCount: 2,
+            pharmacyCents: 10000,
+            servicesCents: 20000,
+            pharmacyCashCents: 4000,
+            servicesCashCents: 20000,
+            pharmacyCardCents: 6000,
+            productUnits: 3,
+            serviceUnits: 1,
+        });
+        await dailyStatsRepo.setDay({
+            ymd: '2032-02-29',
+            salesTotalCents: 5000,
+            salesCount: 1,
+            pharmacyCents: 5000,
+            pharmacyCardCents: 5000,
+            productUnits: 2,
+        });
+        await dailyStatsRepo.setDay({
+            ymd: '2032-03-01',
+            salesTotalCents: 99900,
+            salesCount: 1,
+            pharmacyCents: 99900,
+        });
+
+        const report = await paymentTotals.getPaymentTotals({
+            from: '2032-02-01',
+            to: '2032-02-29',
+        });
+
+        expect(report).toMatchObject({
+            from: '2032-02-01',
+            to: '2032-02-29',
+            firstSaleDay: '2032-02-01',
+            salesCount: 3,
+            pharmacy: { total: 150, cash: 40, card: 110, other: 0, units: 5 },
+            services: { total: 200, cash: 200, card: 0, other: 0, units: 1 },
+            totals: { total: 350, cash: 240, card: 110, other: 0 },
+        });
+
+        // Limpia los días inventados para que el diff de las demás pruebas no los vea.
+        for (const ymd of ['2032-02-01', '2032-02-29', '2032-03-01']) {
+            await dailyStatsRepo.setDay({ ymd, salesTotalCents: 0, salesCount: 0 });
+        }
     });
 
     it('detecta un día corrupto y el rebuild lo corrige', async () => {

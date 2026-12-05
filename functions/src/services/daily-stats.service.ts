@@ -3,7 +3,13 @@ import { toCents } from '../utils/taxes';
 import { fromDate } from '../utils/firestore';
 import { addDaysYmd, zonedStartOfDayMs } from '../utils/timezone';
 import * as dailyStatsRepo from '../repositories/daily-stats.repository';
-import { DailyStats } from '../repositories/daily-stats.repository';
+import {
+    DailyStats,
+    addSaleToDay,
+    emptyDay,
+    sameDayStats,
+} from '../repositories/daily-stats.repository';
+import { saleStatsBreakdown } from '../utils/sale-stats';
 import {
     BUSINESS_DATE_EARLY_MARGIN_MS,
     BUSINESS_DATE_LATE_MARGIN_MS,
@@ -17,6 +23,45 @@ import {
 const businessDayOf = (data: FirebaseFirestore.DocumentData): string =>
     dailyStatsRepo.statsDayOf((data.businessAt ?? data.createdAt).toDate());
 
+/** Campos de la venta que lee el recálculo: los del día y los del desglose. */
+const SALE_STATS_FIELDS = [
+    'createdAt',
+    'businessAt',
+    'total',
+    'voidedAt',
+    'paymentMethod',
+    'cashAmount',
+    'cardAmount',
+    'pharmacyTotal',
+    'servicesTotal',
+    'pharmacyCashAmount',
+    'servicesCashAmount',
+    'items',
+] as const;
+
+const addSaleDoc = (
+    days: Map<string, DailyStats>,
+    ymd: string,
+    data: FirebaseFirestore.DocumentData,
+): void => {
+    const day = days.get(ymd) ?? emptyDay(ymd);
+    addSaleToDay(day, {
+        totalCents: toCents(Number(data.total ?? 0)),
+        breakdown: saleStatsBreakdown({
+            total: Number(data.total ?? 0),
+            paymentMethod: data.paymentMethod,
+            cashAmount: data.cashAmount,
+            cardAmount: data.cardAmount,
+            pharmacyTotal: data.pharmacyTotal,
+            servicesTotal: data.servicesTotal,
+            pharmacyCashAmount: data.pharmacyCashAmount,
+            servicesCashAmount: data.servicesCashAmount,
+            items: Array.isArray(data.items) ? data.items : [],
+        }),
+    });
+    days.set(ymd, day);
+};
+
 /**
  * Recalcula `dailyStats` desde las ventas. Es la fuente de verdad contra la que
  * se verifica el agregado que mantienen las transacciones, y lo que el backfill
@@ -25,7 +70,7 @@ const businessDayOf = (data: FirebaseFirestore.DocumentData): string =>
 export const computeDailyStatsFromSales = async (): Promise<Map<string, DailyStats>> => {
     const snapshot = await db()
         .collection('sales')
-        .select('createdAt', 'businessAt', 'total', 'voidedAt')
+        .select(...SALE_STATS_FIELDS)
         .get();
 
     const days = new Map<string, DailyStats>();
@@ -34,11 +79,7 @@ export const computeDailyStatsFromSales = async (): Promise<Map<string, DailySta
         if (data.voidedAt) {
             continue;
         }
-        const ymd = businessDayOf(data);
-        const day = days.get(ymd) ?? { ymd, salesTotalCents: 0, salesCount: 0 };
-        day.salesTotalCents += toCents(Number(data.total ?? 0));
-        day.salesCount += 1;
-        days.set(ymd, day);
+        addSaleDoc(days, businessDayOf(data), data);
     }
     return days;
 };
@@ -63,12 +104,7 @@ export const diffDailyStats = async (): Promise<DailyStatsDiff[]> => {
     for (const ymd of new Set([...expected.keys(), ...stored.keys()])) {
         const want = expected.get(ymd) ?? null;
         const have = stored.get(ymd) ?? null;
-        const wantTotal = want?.salesTotalCents ?? 0;
-        const wantCount = want?.salesCount ?? 0;
-        if (
-            (have?.salesTotalCents ?? 0) !== wantTotal ||
-            (have?.salesCount ?? 0) !== wantCount
-        ) {
+        if (!sameDayStats(have, want)) {
             diffs.push({ ymd, stored: have, expected: want });
         }
     }
@@ -80,7 +116,7 @@ export const rebuildDailyStats = async (): Promise<number> => {
     const diffs = await diffDailyStats();
     for (const diff of diffs) {
         await dailyStatsRepo.setDay(
-            diff.expected ?? { ymd: diff.ymd, salesTotalCents: 0, salesCount: 0 },
+            diff.expected ?? emptyDay(diff.ymd),
         );
     }
     return diffs.length;
@@ -111,7 +147,7 @@ const sumSalesByDay = async (
                     BUSINESS_DATE_LATE_MARGIN_MS,
             )),
         )
-        .select('createdAt', 'businessAt', 'total', 'voidedAt')
+        .select(...SALE_STATS_FIELDS)
         .get();
     const days = new Map<string, DailyStats>();
     for (const doc of snapshot.docs) {
@@ -123,10 +159,7 @@ const sumSalesByDay = async (
         if (ymd < fromYmd || ymd >= toYmd) {
             continue;
         }
-        const day = days.get(ymd) ?? { ymd, salesTotalCents: 0, salesCount: 0 };
-        day.salesTotalCents += toCents(Number(data.total ?? 0));
-        day.salesCount += 1;
-        days.set(ymd, day);
+        addSaleDoc(days, ymd, data);
     }
     return days;
 };
@@ -151,10 +184,7 @@ export const diffRecentDailyStats = async (
     for (const ymd of new Set([...expected.keys(), ...stored.keys()])) {
         const want = expected.get(ymd) ?? null;
         const have = stored.get(ymd) ?? null;
-        if (
-            (have?.salesTotalCents ?? 0) !== (want?.salesTotalCents ?? 0) ||
-            (have?.salesCount ?? 0) !== (want?.salesCount ?? 0)
-        ) {
+        if (!sameDayStats(have, want)) {
             diffs.push({ ymd, stored: have, expected: want });
         }
     }
