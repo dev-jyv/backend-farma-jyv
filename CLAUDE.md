@@ -10,6 +10,21 @@ Note: user-facing strings and error messages are in Spanish. Match that when add
 
 See [GOALS.md](GOALS.md) for the product/functional goals (includes the NestJS migration plan/history) and [MEMORY.md](MEMORY.md) for a persistent fact sheet (collections, endpoints, env vars, known pending work) — keep both updated when architecture or scope shifts.
 
+## Revisión obligatoria antes de cada commit
+
+Aplica a todo el ecosistema FarmaJyV: backend, POS, admin y clínica.
+
+Antes de **cada** commit, y antes de abrir o actualizar un PR:
+
+1. Corre `/code-review high` sobre el diff. Corrige los hallazgos reales; si descartas uno, di por qué.
+2. Corre `/security-audit` en modo revisión enfocada sobre el mismo diff, no la auditoría completa del repo. Corrige lo que encuentre.
+3. En la descripción del PR, agrega una sección **«Revisión»** con:
+   - lo que dio cada herramienta;
+   - lo que se corrigió y lo que se descartó, con su razón;
+   - «sin hallazgos» cuando no hubo.
+
+Un PR se fusiona solo con las dos revisiones hechas, sin hallazgos pendientes y con CI en verde.
+
 ## Architecture diagram
 
 Deployment view. Everything server-side is one Firebase project (`farma-jyv`,
