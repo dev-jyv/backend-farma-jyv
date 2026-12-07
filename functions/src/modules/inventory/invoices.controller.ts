@@ -148,6 +148,7 @@ export class InvoicesController {
         @Body(new ZodValidationPipe(bulkSupplierPaymentsSchema)) body: BulkSupplierPaymentsInput,
         @CurrentUser() user: AuthUser,
     ) {
+        invoicesService.assertCanRegularizePayments(user.role.slug);
         const results: Array<
             | { invoiceId: string; ok: true; paymentId: string }
             | { invoiceId: string; ok: false; error: string }

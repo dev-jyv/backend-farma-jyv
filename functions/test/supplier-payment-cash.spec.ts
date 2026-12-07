@@ -422,6 +422,23 @@ const user = (uid: string, slug: string, permissions: RolePermission[]): AuthUse
 describe('SPEC 72 · controlador', () => {
     const controller = new InvoicesController();
 
+    it('un cajero no regulariza en lote ni resuelve no conciliados', async () => {
+        const s = await supplier();
+        const created = await invoice(s.id, 80);
+        const cajero = user(unique('cajero'), 'cashier', [{ area: 'invoices', level: 'write' }]);
+
+        await expect(controller.bulkPayments({
+            paymentMethod: 'cash',
+            items: [{ invoiceId: created.id, idempotencyKey: unique('lote') }],
+        }, cajero)).rejects.toMatchObject({ statusCode: 403 });
+        expect((await invoicesService.getInvoice(created.id)).balance).toBe(80);
+
+        await expect(invoicesService.resolveUnreconciledPayment('cualquiera', {
+            action: 'discard', reason: 'cierro mi propio faltante',
+            userId: cajero.uid, roleSlug: 'cashier',
+        })).rejects.toMatchObject({ statusCode: 403 });
+    });
+
     it('marcar 10 facturas en lote las salda en su fecha; reintentar no cambia nada', async () => {
         const s = await supplier();
         const admin = user(unique('admin'), 'admin', []);

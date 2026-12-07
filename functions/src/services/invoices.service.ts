@@ -6,7 +6,7 @@ import {
     Supplier,
     SupplierPayment,
 } from '../types';
-import { badRequest, notFound } from '../utils/errors';
+import { badRequest, forbidden, notFound } from '../utils/errors';
 import { buildListMeta, ListMeta, paginate, parsePagination } from '../utils/pagination';
 import { getFileMetadata, getFileUrl } from '../utils/storage';
 import { calendarDayOf, toCalendarTimestamp } from '../utils/calendar-date';
@@ -528,6 +528,17 @@ export const listUnreconciledPayments = (): Promise<SupplierPayment[]> =>
     invoicesRepo.listUnreconciledPayments();
 
 /** Aplica a otra factura o descarta un abono no conciliado (SPEC 72). */
+/**
+ * Regularizar en lote y resolver «No conciliados» es tarea del admin (SPEC 72,
+ * requisitos 8 y 9). El cajero tiene `invoices:write` para capturar facturas;
+ * sin este check podría cerrar por API la revisión de su propio pago de más.
+ */
+export const assertCanRegularizePayments = (roleSlug: string): void => {
+    if (roleSlug !== 'admin' && roleSlug !== 'manager') {
+        throw forbidden('Solo un administrador o gerente puede regularizar abonos');
+    }
+};
+
 export const resolveUnreconciledPayment = async (
     paymentId: string,
     input: {
@@ -538,6 +549,7 @@ export const resolveUnreconciledPayment = async (
         roleSlug: string;
     },
 ): Promise<{ payment: SupplierPayment; invoice: InvoiceWithDetails | null }> => {
+    assertCanRegularizePayments(input.roleSlug);
     const result = await invoicesRepo.resolveUnreconciledPayment(paymentId, {
         action: input.action,
         invoiceId: input.invoiceId,
