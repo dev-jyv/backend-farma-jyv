@@ -210,11 +210,22 @@ export const openingBalancesSchema = z.object({
     retainedEarnings: money.optional(),
 });
 
+/** Comisión de la terminal (SPEC 74): porcentaje y cargo fijo sin IVA. */
+export const cardFeesSchema = z.object({
+    rate: z.number().finite().min(0, 'La tasa no puede ser negativa')
+        .max(10, 'La tasa no puede superar 10 %'),
+    fixedFee: money.default(0),
+    ivaOnFee: z.boolean().default(true),
+    effectiveFrom: isoDate,
+});
+
 export const updateAccountingSettingsSchema = z.object({
     startDate: isoDate.nullable().optional(),
     openingBalances: openingBalancesSchema.optional(),
+    cardFees: cardFeesSchema.optional(),
 }).refine(
-    (data) => data.startDate !== undefined || data.openingBalances !== undefined,
+    (data) => data.startDate !== undefined || data.openingBalances !== undefined ||
+        data.cardFees !== undefined,
     { message: 'No hay nada que guardar' },
 );
 

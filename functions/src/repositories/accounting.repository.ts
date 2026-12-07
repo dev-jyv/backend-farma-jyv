@@ -1,5 +1,8 @@
+import { FieldValue } from 'firebase-admin/firestore';
+
 import {
     AccountingSettings,
+    CardFeeRate,
     EquityMovement,
     EquityMovementType,
     FixedAsset,
@@ -43,6 +46,7 @@ export const getSettings = async (): Promise<AccountingSettings> => {
         startDate: data.startDate ?? null,
         openingBalances: { ...EMPTY_BALANCES, ...(data.openingBalances ?? {}) },
         closedThrough: data.closedThrough ?? null,
+        cardFees: data.cardFees ?? null,
         updatedBy: data.updatedBy ?? null,
         updatedAt: data.updatedAt ?? null,
     };
@@ -53,6 +57,7 @@ export const saveSettings = async (
         startDate?: Date | null;
         openingBalances?: Partial<OpeningBalances>;
         closedThrough?: Date | null;
+        cardFees?: Omit<CardFeeRate, 'savedAt' | 'savedBy'>;
     },
     userId: string,
 ): Promise<AccountingSettings> => {
@@ -69,6 +74,12 @@ export const saveSettings = async (
         // Mezcla sobre lo que ya había: un PUT parcial no debe poner en cero los
         // rubros que el formulario no mandó.
         payload.openingBalances = { ...current.openingBalances, ...patch.openingBalances };
+    }
+
+    if (patch.cardFees) {
+        // `arrayUnion`: dos guardados a la vez no se pisan el historial (SPEC 74).
+        const entry: CardFeeRate = { ...patch.cardFees, savedAt: now(), savedBy: userId };
+        payload.cardFees = { ...patch.cardFees, history: FieldValue.arrayUnion(entry) };
     }
 
     await settingsCollection().doc(SETTINGS_ID).set(payload, { merge: true });

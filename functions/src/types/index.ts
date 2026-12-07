@@ -809,8 +809,29 @@ export interface AccountingSettings {
      * estado de resultados que se firmó cambia de cifra después.
      */
     closedThrough: Timestamp | null;
+    /** Comisión de la terminal (SPEC 74); ausente = sin configurar (comisión 0). */
+    cardFees?: CardFeesSettings | null;
     updatedBy?: string | null;
     updatedAt?: Timestamp | null;
+}
+
+/** Tasa de la terminal por cobro con tarjeta (SPEC 74), sin IVA. */
+export interface CardFeeRate {
+    /** Porcentaje sin IVA, 0–10. */
+    rate: number;
+    /** Cargo fijo por cobro en pesos, sin IVA; 0 si no aplica. */
+    fixedFee: number;
+    /** Si la comisión lleva IVA (16 %). */
+    ivaOnFee: boolean;
+    /** Día local `YYYY-MM-DD` desde el que aplica. */
+    effectiveFrom: string;
+    savedAt?: Timestamp | null;
+    savedBy?: string | null;
+}
+
+/** La tasa vigente más el historial completo: una tasa nueva no reescribe el pasado. */
+export interface CardFeesSettings extends CardFeeRate {
+    history: CardFeeRate[];
 }
 
 export interface ProductWithCategory extends Product {
@@ -1396,6 +1417,10 @@ export interface PointPaymentSnapshot {
     amount: string;
     terminalId: string;
     externalReference: string;
+    /** Comisión real (suma de `fee_details`, IVA incluido) que reportó Mercado Pago (SPEC 74). */
+    fee?: number | null;
+    /** `transaction_details.net_received_amount` de Mercado Pago (SPEC 74). */
+    netReceived?: number | null;
 }
 
 /**
@@ -1914,6 +1939,8 @@ export interface PointOrder {
     amount: string;
     externalReference: string;
     paymentId: string | null;
+    /** Id del pago en `/v1/payments` (`reference_id` de la orden), para leer su comisión. */
+    paymentReferenceId?: string | null;
 }
 
 /* ── Cobro directo con tarjeta (sin venta) ─────────────────────────────── */

@@ -38,6 +38,7 @@ export const updateSettings = async (
     input: {
         startDate?: string | null;
         openingBalances?: Partial<OpeningBalances>;
+        cardFees?: { rate: number; fixedFee: number; ivaOnFee: boolean; effectiveFrom: string };
     },
     userId: string,
     roleSlug: string,
@@ -61,6 +62,7 @@ export const updateSettings = async (
                 ? { startDate: input.startDate ? new Date(input.startDate) : null }
                 : {}),
             ...(input.openingBalances ? { openingBalances: input.openingBalances } : {}),
+            ...(input.cardFees ? { cardFees: input.cardFees } : {}),
         },
         userId,
     );
@@ -70,7 +72,11 @@ export const updateSettings = async (
         entity: 'accountingSettings',
         entityId: 'default',
         summary: 'Configuración contable actualizada' +
-            (input.startDate !== undefined ? ` (arranque: ${input.startDate ?? 'sin fecha'})` : ''),
+            (input.startDate !== undefined
+                ? ` (arranque: ${input.startDate ?? 'sin fecha'})`
+                : '') +
+            (input.cardFees ? ` (comisión tarjeta: ${input.cardFees.rate} % desde ` +
+                `${input.cardFees.effectiveFrom})` : ''),
         userId,
         roleSlug,
         metadata: { ...input },

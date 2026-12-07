@@ -330,3 +330,37 @@ describe('mercado-pago: webhook', () => {
         expect(lastCall).toBeNull();
     });
 });
+
+describe('mercado-pago: comisión real del cobro (SPEC 74)', () => {
+    it('suma `fee_details` y lee el neto recibido', async () => {
+        mockFetch(200, {
+            fee_details: [{ amount: 3.5 }, { amount: 0.56 }],
+            transaction_details: { net_received_amount: 95.94 },
+        });
+
+        const fees = await mercadoPago.getPaymentFees('123');
+
+        expect(lastCall!.url).toContain('/v1/payments/123');
+        expect(fees).toEqual({ fee: 4.06, netReceived: 95.94 });
+    });
+
+    it('`fee_details` vacío deja `fee: null` para usar la tasa configurada', async () => {
+        mockFetch(200, { fee_details: [], transaction_details: {} });
+
+        expect(await mercadoPago.getPaymentFees('123')).toEqual({ fee: null, netReceived: null });
+    });
+
+    it('la orden expone el `reference_id` del pago para leer su comisión', async () => {
+        mockFetch(200, {
+            id: 'o1',
+            status: 'processed',
+            external_reference: 'r',
+            transactions: { payments: [{ id: 'PAY01', amount: '100.00', reference_id: '987' }] },
+        });
+
+        const order = await mercadoPago.getOrder('o1');
+
+        expect(order.paymentId).toBe('PAY01');
+        expect(order.paymentReferenceId).toBe('987');
+    });
+});

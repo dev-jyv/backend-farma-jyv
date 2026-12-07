@@ -28,6 +28,7 @@ const statement = (): IncomeStatement => ({
     operatingExpenses: {
         commissions: 3000,
         depreciation: 1000,
+        cardFees: { base: 350, iva: 56, estimated: 350, actual: 0 },
         byCategory: [
             {
                 category: 'rent',
@@ -70,6 +71,8 @@ describe('CSV del estado de resultados', () => {
 
         // "(8,000.00)" no es un número para Excel; -8000.00 sí.
         expect(csv).toContain('Renta,-8000.00');
+        expect(csv).toContain('Comisión por cobro con tarjeta,-350.00');
+        expect(csv).toContain('IVA de la comisión por tarjeta,56.00');
         expect(csv).toContain('Devoluciones,-5000.00');
     });
 

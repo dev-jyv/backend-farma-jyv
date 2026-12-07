@@ -147,13 +147,15 @@ export const SalesReportEmail = ({ report }: SalesReportEmailProps) => {
                     <Text style={text.period}>{report.periodLabel}</Text>
 
                     <HeroMetric
-                        label="Resultado del periodo (vendido − devoluciones − gastos)"
+                        label={'Resultado del periodo (vendido − devoluciones − gastos − ' +
+                            'comisión tarjeta)'}
                         value={formatCurrency(report.netResult)}
                         tone={netTone}
                         caption={
                             `${formatCurrency(totals.totalAmount)} vendido · ` +
                             `${formatCurrency(report.refundTotal)} devuelto · ` +
-                            `${formatCurrency(expenses.total)} gastado`
+                            `${formatCurrency(expenses.total)} gastado · ` +
+                            `${formatCurrency(report.cardFees.total)} comisión tarjeta`
                         }
                     />
 
@@ -382,6 +384,23 @@ export const SalesReportEmail = ({ report }: SalesReportEmailProps) => {
                         ) : (
                             <EmptyState>Sin gastos registrados en el periodo.</EmptyState>
                         )}
+                        {/* SPEC 74: lo que retiene la terminal, en un renglón propio. */}
+                        <TotalRow
+                            label={
+                                `Comisión tarjeta (${formatCurrency(report.cardFees.base)} + ` +
+                                `IVA ${formatCurrency(report.cardFees.iva)}` +
+                                (report.cardFees.estimated > 0 ? ', estimada con tasa' : '') +
+                                ')'
+                            }
+                            value={formatCurrency(report.cardFees.total)}
+                            tone={palette.expense}
+                        />
+                        {report.cardFees.unconfiguredSales > 0 ? (
+                            <Text style={text.label}>
+                                Configura la comisión de tu terminal: hay cobros con tarjeta
+                                sin comisión descontada.
+                            </Text>
+                        ) : null}
                     </ReportSection>
 
                     {paymentRows.length > 0 ? (

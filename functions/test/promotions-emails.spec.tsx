@@ -147,6 +147,7 @@ describe('reporte de ventas: promociones por revisar', () => {
         expenses: { total: 0, count: 0, byCategory: [] },
         expenseRows: [],
         refundTotal: 0,
+        cardFees: { base: 0, iva: 0, total: 0, estimated: 0, unconfiguredSales: 0 },
         netResult: 0,
         ticketAverage: 0,
         sales: [],

@@ -15,7 +15,7 @@ import {
     resolveUserNames,
 } from '../../module-reports.service';
 import { PAYMENT_METHOD_LABELS, REPORTS_TIME_ZONE } from '../../sales-reports.service';
-import { ReportDefinition } from '../report-definition';
+import { ReportDefinition, ReportRow } from '../report-definition';
 import { getMaxReportSpanDays } from '../../../utils/report-range';
 import { resolveReportPeriod } from '../period';
 import { MAX_ROWS, percentOf, stampDate, stampTime, ymdToDisplay } from './shared';
@@ -74,6 +74,7 @@ export const utilidad: ReportDefinition = {
         { key: 'cost', header: 'Costo', type: 'money', total: true },
         { key: 'profit', header: 'Utilidad', type: 'money', total: true },
         { key: 'margin', header: 'Margen', type: 'percent' },
+        { key: 'cardFee', header: 'Comisión tarjeta', type: 'money', total: true },
     ],
     load: async ({ query, now }) => {
         const range = resolveReportPeriod(query, now, getMaxReportSpanDays('financial'));
@@ -89,17 +90,48 @@ export const utilidad: ReportDefinition = {
                 `${report.salesWithoutCost} ventas sin costo capturado no entran a la utilidad.`,
             );
         }
+        const fees = report.cardFees;
+        notes.push(
+            `Comisión por cobro con tarjeta: ${formatCurrency(fees.base)} más `
+            + `${formatCurrency(fees.iva)} de IVA (real de Mercado Pago `
+            + `${formatCurrency(fees.actual)}, estimada con la tasa `
+            + `${formatCurrency(fees.estimated)}).`,
+        );
+        if (report.cardFeesUnconfiguredSales > 0) {
+            notes.push(
+                `Configura la comisión de tu terminal: ${report.cardFeesUnconfiguredSales} cobros `
+                + 'con tarjeta no descuentan comisión.',
+            );
+        }
+        const rows: ReportRow[] = report.byProduct.map((item) => ({
+            product: item.productName,
+            quantity: item.quantity,
+            revenue: item.revenueBase,
+            cost: item.cost,
+            profit: item.profit,
+            margin: item.marginRate,
+            cardFee: item.cardFee,
+        }));
+        // Lo que no se asignó a un producto (servicios, redondeo, renglones recortados)
+        // va en un renglón propio, para que el total de la columna sea la comisión del periodo.
+        const assignedCents = report.byProduct
+            .reduce((total, item) => total + toCents(item.cardFee), 0);
+        const restCents = toCents(fees.base) - assignedCents;
+        if (restCents !== 0) {
+            rows.push({
+                product: 'Comisión tarjeta no asignada a productos (servicios y redondeo)',
+                quantity: null,
+                revenue: null,
+                cost: null,
+                profit: null,
+                margin: null,
+                cardFee: fromCents(restCents),
+            });
+        }
         return {
             subtitle: range.label,
             slug: range.slug,
-            rows: report.byProduct.map((item) => ({
-                product: item.productName,
-                quantity: item.quantity,
-                revenue: item.revenueBase,
-                cost: item.cost,
-                profit: item.profit,
-                margin: item.marginRate,
-            })),
+            rows,
             notes,
         };
     },

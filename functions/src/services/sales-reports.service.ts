@@ -12,6 +12,8 @@ import { EXPENSE_CATEGORY_LABELS, EXPENSE_CATEGORY_ORDER } from '../constants/ex
 import { getPriceDeviationAlertMxn } from '../config/env';
 import { priceDeviationLines } from '../utils/price-deviation';
 import { fromCents, toCents } from '../utils/taxes';
+import { tallyCardFees } from '../utils/card-fees';
+import * as accountingRepo from '../repositories/accounting.repository';
 import { APP_TIME_ZONE } from '../utils/timezone';
 import * as salesRepo from '../repositories/sales.repository';
 import * as returnsRepo from '../repositories/sale-returns.repository';
@@ -188,6 +190,19 @@ export interface ReportControlledGroupChange {
     userLabel: string;
 }
 
+/** Comisión de la terminal del periodo (SPEC 74), la misma del estado de resultados. */
+export interface ReportCardFees {
+    /** Comisión sin IVA. */
+    base: number;
+    iva: number;
+    /** `base + iva`: lo que retiene la terminal; es lo que resta `netResult`. */
+    total: number;
+    /** Parte de `base` estimada con la tasa configurada (sin comisión real de Mercado Pago). */
+    estimated: number;
+    /** Cobros con tarjeta sin tasa configurada: aportan 0. */
+    unconfiguredSales: number;
+}
+
 export interface DailySalesReport {
     kind: 'daily';
     title: string;
@@ -199,7 +214,8 @@ export interface DailySalesReport {
     expenseRows: ReportExpenseRow[];
     /** Devuelto en el periodo; se resta de lo vendido para el resultado. */
     refundTotal: number;
-    /** `totalAmount − devoluciones − gastos`. */
+    cardFees: ReportCardFees;
+    /** `totalAmount − devoluciones − gastos − comisión de tarjeta (con IVA)`. */
     netResult: number;
     ticketAverage: number;
     sales: ReportSaleRow[];
@@ -219,6 +235,7 @@ export interface MonthlySalesReport {
     branches: ReportBranches;
     expenses: ReportExpenses;
     refundTotal: number;
+    cardFees: ReportCardFees;
     netResult: number;
     ticketAverage: number;
     byDay: ReportDayRow[];
@@ -557,9 +574,28 @@ const sumRefunds = async (fromIso: string, toIso: string): Promise<number> => {
     );
 };
 
-/** `vendido − devuelto − gastado`: lo que de verdad quedó en el periodo. */
-const netResultOf = (totalAmount: number, refundTotal: number, expenses: number): number =>
-    fromCents(toCents(totalAmount) - toCents(refundTotal) - toCents(expenses));
+/** `vendido − devuelto − gastado − comisión`: lo que de verdad quedó en el periodo. */
+const netResultOf = (
+    totalAmount: number,
+    refundTotal: number,
+    expenses: number,
+    cardFees: number,
+): number => fromCents(
+    toCents(totalAmount) - toCents(refundTotal) - toCents(expenses) - toCents(cardFees),
+);
+
+/** Comisión de tarjeta de las ventas del periodo (las anuladas no aportan). */
+const buildCardFees = async (sales: Sale[]): Promise<ReportCardFees> => {
+    const settings = await accountingRepo.getSettings();
+    const { summary, unconfiguredSales } = tallyCardFees(sales, settings.cardFees?.history ?? []);
+    return {
+        base: summary.base,
+        iva: summary.iva,
+        total: fromCents(toCents(summary.base) + toCents(summary.iva)),
+        estimated: summary.estimated,
+        unconfiguredSales,
+    };
+};
 
 const averageTicket = (totalAmount: number, salesCount: number): number =>
     salesCount === 0 ? 0 : fromCents(Math.round(toCents(totalAmount) / salesCount));
@@ -609,6 +645,7 @@ export const buildDailyReport = async (isoDate: string): Promise<DailySalesRepor
 
     const totals = buildTotals(sales);
     const expenses = buildExpenses(expenseMovements);
+    const cardFees = await buildCardFees(sales);
 
     return {
         kind: 'daily',
@@ -619,7 +656,8 @@ export const buildDailyReport = async (isoDate: string): Promise<DailySalesRepor
         expenses,
         expenseRows: buildExpenseRows(expenseMovements),
         refundTotal,
-        netResult: netResultOf(totals.totalAmount, refundTotal, expenses.total),
+        cardFees,
+        netResult: netResultOf(totals.totalAmount, refundTotal, expenses.total, cardFees.total),
         ticketAverage: averageTicket(totals.totalAmount, totals.salesCount),
         sales: rows,
         topProducts: buildTopProducts(sales),
@@ -684,6 +722,7 @@ export const buildMonthlyReport = async (
 
     const totals = buildTotals(sales);
     const expenses = buildExpenses(expenseMovements);
+    const cardFees = await buildCardFees(sales);
     const daysWithSales = byDay.length;
 
     return {
@@ -694,7 +733,8 @@ export const buildMonthlyReport = async (
         branches: buildBranches(sales),
         expenses,
         refundTotal,
-        netResult: netResultOf(totals.totalAmount, refundTotal, expenses.total),
+        cardFees,
+        netResult: netResultOf(totals.totalAmount, refundTotal, expenses.total, cardFees.total),
         ticketAverage: averageTicket(totals.totalAmount, totals.salesCount),
         byDay,
         bestDay: byDay.length
