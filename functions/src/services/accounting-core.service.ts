@@ -39,6 +39,7 @@ export const updateSettings = async (
         startDate?: string | null;
         openingBalances?: Partial<OpeningBalances>;
         cardFees?: { rate: number; fixedFee: number; ivaOnFee: boolean; effectiveFrom: string };
+        ownerName?: string | null;
     },
     userId: string,
     roleSlug: string,
@@ -63,6 +64,7 @@ export const updateSettings = async (
                 : {}),
             ...(input.openingBalances ? { openingBalances: input.openingBalances } : {}),
             ...(input.cardFees ? { cardFees: input.cardFees } : {}),
+            ...(input.ownerName !== undefined ? { ownerName: input.ownerName } : {}),
         },
         userId,
     );

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 import {
+    cancelCashMovementSchema,
     closeCashSessionSchema,
     createCashBoxMovementSchema,
     createCashMovementSchema,
@@ -13,6 +14,10 @@ import {
     updateExpenseSchema,
 } from '../../schemas';
 import * as cashSessionsService from '../../services/cash-sessions.service';
+import {
+    cancelCashMovement,
+    listDestinationBankAccounts,
+} from '../../services/cash-destinations.service';
 import { AuthUser } from '../../types';
 import { CurrentUser } from '../identity/decorators/current-user.decorator';
 import { RequirePermission } from '../identity/decorators/require-permission.decorator';
@@ -26,6 +31,7 @@ type ListCashSessionsQuery = z.infer<typeof listCashSessionsQuerySchema>;
 type ListCashMovementsQuery = z.infer<typeof listCashMovementsQuerySchema>;
 type ReviewAdjustmentInput = z.infer<typeof reviewAdjustmentSchema>;
 type UpdateExpenseInput = z.infer<typeof updateExpenseSchema>;
+type CancelCashMovementInput = z.infer<typeof cancelCashMovementSchema>;
 type IdParam = z.infer<typeof idParamSchema>;
 type ReceiptQuery = z.infer<typeof receiptQuerySchema>;
 
@@ -62,6 +68,7 @@ export class CashSessionsController {
             type: query.type,
             category: query.category,
             cashSessionId: query.cashSessionId,
+            destination: query.destination,
             page: query.page ? Number(query.page) : undefined,
             limit: query.limit ? Number(query.limit) : undefined,
         });
@@ -83,9 +90,39 @@ export class CashSessionsController {
         const movement = await cashSessionsService.addCashBoxMovement(
             user.uid,
             user.role.slug,
-            body,
+            { ...body, createdByLabel: user.displayName || user.email },
         );
         return { data: movement };
+    }
+
+    /**
+     * Cuentas activas a las que el cajero puede depositar un retiro (SPEC 73):
+     * solo id y nombre, sin saldos. `pos:write` y no `accounting:read`, que el
+     * cajero no tiene.
+     */
+    @Get('bank-accounts')
+    @RequirePermission('pos')
+    async listBankAccounts() {
+        return { data: await listDestinationBankAccounts() };
+    }
+
+    /**
+     * Cancela un retiro o depósito con su reverso (SPEC 73); solo admin. Un
+     * retiro `owner` también cancela su movimiento de capital.
+     */
+    @Post('movements/:id/cancel')
+    @RequirePermission('cashSessions', 'write')
+    async cancelMovement(
+        @Param(new ZodValidationPipe(idParamSchema)) params: IdParam,
+        @Body(new ZodValidationPipe(cancelCashMovementSchema)) body: CancelCashMovementInput,
+        @CurrentUser() user: AuthUser,
+    ) {
+        const data = await cancelCashMovement(params.id, body.reason, {
+            userId: user.uid,
+            roleSlug: user.role.slug,
+            label: user.displayName || user.email,
+        });
+        return { data };
     }
 
     /**

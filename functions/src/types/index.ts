@@ -229,6 +229,12 @@ export type AuditAction =
     | 'supplierPayment.unreconciled_resolved'
     | 'invoice.payments_bulk'
     | 'cash.supplier_expense_legacy'
+    /** Retiro `bank` a una cuenta desactivada (SPEC 73): se aceptó para revisión. */
+    | 'cash.withdrawal_review'
+    /** Regularización del cajón (SPEC 73): esperado, conteo y desglose. */
+    | 'cash.regularized'
+    /** Cancelación de un retiro o depósito con su reverso (SPEC 73). */
+    | 'cashMovement.cancelled'
     /** Corrección del vencimiento o del desglose de impuestos de una factura. */
     | 'invoice.updated'
     | 'fixedAsset.created'
@@ -529,6 +535,20 @@ export interface SaleBilling {
 
 export type CashMovementType = 'deposit' | 'withdrawal' | 'expense';
 
+/**
+ * A dónde fue el efectivo de un retiro (SPEC 73). `owner`: retiro del socio,
+ * con su `EquityMovement`; `bank`: depósito a una cuenta (`bankAccountId`);
+ * `other`: lleva descripción.
+ */
+export type CashWithdrawalDestination = 'owner' | 'bank' | 'other';
+
+/** De dónde vino el efectivo de un depósito (SPEC 73); `owner` crea su aportación. */
+export type CashDepositSource = 'owner' | 'other';
+
+/** Parte de la regularización del cajón (SPEC 73) que representa un movimiento. */
+export type CashRegularizationPart =
+    | 'supplierPayments' | 'expenses' | 'owner' | 'other' | 'surplus';
+
 /** Solo aplica cuando `CashMovement.type === 'expense'`. */
 export type ExpenseCategory =
     | 'salary' | 'food' | 'rent' | 'contingency' | 'electricity'
@@ -605,11 +625,63 @@ export interface CashMovement {
      * balance, así que el movimiento ligado no se cuenta otra vez.
      */
     supplierPaymentId?: string | null;
-    /** Gasto `supplier` de un POS anterior a SPEC 72: se aceptó para revisión. */
+    /**
+     * Gasto `supplier` de un POS anterior a SPEC 72, o retiro `bank` a una cuenta
+     * desactivada después (SPEC 73): se aceptó para revisión.
+     */
     review?: boolean;
+    /** Destino del retiro (SPEC 73). En un reverso, el del retiro que cancela. */
+    destination?: CashWithdrawalDestination | null;
+    /** Origen del depósito (SPEC 73). */
+    source?: CashDepositSource | null;
+    /** Movimiento de capital creado con el retiro `owner` o el depósito `owner`. */
+    equityMovementId?: string | null;
+    /** Traspaso de entrada a la cuenta creado con el retiro `bank`. */
+    bankMovementId?: string | null;
+    /** Retiro sin destino de un POS anterior: se guardó como `other` (SPEC 73). */
+    destinationDefaulted?: boolean;
+    /** Cancelación (SPEC 73): el original se conserva con su reverso enfrente. */
+    cancelledAt?: Timestamp | null;
+    cancelledBy?: string | null;
+    cancelReason?: string | null;
+    reversalMovementId?: string | null;
+    /** En un reverso: el movimiento que cancela. */
+    reversesMovementId?: string | null;
+    /** Regularización del cajón que lo creó (SPEC 73). */
+    regularizationId?: string | null;
+    regularizationPart?: CashRegularizationPart | null;
 }
 
 export type CashBranch = 'pharmacy' | 'services';
+
+/**
+ * Regularización del cajón (SPEC 73): el conteo real contra el esperado a una
+ * fecha de corte, y los movimientos que explican la diferencia.
+ */
+export interface CashRegularization {
+    id: string;
+    cutoffAt: Timestamp;
+    expected: number;
+    countedCash: number;
+    /** `expected − countedCash`; negativa = sobrante. */
+    difference: number;
+    breakdown: {
+        supplierPayments: number;
+        expenses: number;
+        owner: number;
+        other: number;
+        surplus: number;
+    };
+    /** Turno abierto al que se aplicó; `null` = sin turno, fondo del siguiente. */
+    cashSessionId: string | null;
+    /** Sin turno abierto: el siguiente turno toma `countedCash` como fondo heredado. */
+    pendingForNextSession: boolean;
+    nextSessionId?: string | null;
+    movementIds: string[];
+    bankAccountId?: string | null;
+    createdBy: string;
+    createdAt: Timestamp;
+}
 
 /**
  * Cuenta bancaria de la farmacia. Existe para que "bancos" deje de ser una
@@ -775,6 +847,12 @@ export interface EquityMovement {
     createdBy: string;
     createdByLabel?: string | null;
     createdAt: Timestamp;
+    /** Movimiento de caja que lo originó (SPEC 73). */
+    cashMovementId?: string | null;
+    /** En una contrapartida: el movimiento de capital que cancela (SPEC 73). */
+    reversesEquityMovementId?: string | null;
+    /** Cancelado por contrapartida; sigue contando, su reverso lo compensa. */
+    cancelledAt?: Timestamp | null;
 }
 
 /**
@@ -811,6 +889,8 @@ export interface AccountingSettings {
     closedThrough: Timestamp | null;
     /** Comisión de la terminal (SPEC 74); ausente = sin configurar (comisión 0). */
     cardFees?: CardFeesSettings | null;
+    /** Nombre del único socio (SPEC 73): `partner` de los retiros `owner`. */
+    ownerName?: string | null;
     updatedBy?: string | null;
     updatedAt?: Timestamp | null;
 }
@@ -1904,6 +1984,11 @@ export interface CashSessionSummary {
      * `movements.withdrawals`: es un desglose, el esperado no cambia.
      */
     supplierPayments?: number;
+    /**
+     * Retiros por destino (SPEC 73), netos de cancelaciones. Ya van dentro de
+     * `movements.withdrawals`; ausente si el turno no tuvo retiros con destino.
+     */
+    withdrawalsByDestination?: Record<CashWithdrawalDestination, number>;
 }
 
 export type PointOperatingMode = 'PDV' | 'STANDALONE' | 'UNDEFINED';

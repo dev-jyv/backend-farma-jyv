@@ -22,6 +22,12 @@ const equityCollection = () => db().collection('equityMovements');
  */
 const SETTINGS_ID = 'default';
 
+/** Referencia del documento de configuración, para leerlo dentro de una transacción. */
+export const settingsRef = () => settingsCollection().doc(SETTINGS_ID);
+
+export const equityRef = (id?: string) =>
+    (id ? equityCollection().doc(id) : equityCollection().doc());
+
 /** Todo en cero: lo que ve una farmacia que aún no capturó su apertura. */
 const EMPTY_BALANCES: OpeningBalances = {
     cash: 0,
@@ -47,6 +53,7 @@ export const getSettings = async (): Promise<AccountingSettings> => {
         openingBalances: { ...EMPTY_BALANCES, ...(data.openingBalances ?? {}) },
         closedThrough: data.closedThrough ?? null,
         cardFees: data.cardFees ?? null,
+        ownerName: data.ownerName ?? null,
         updatedBy: data.updatedBy ?? null,
         updatedAt: data.updatedAt ?? null,
     };
@@ -58,6 +65,7 @@ export const saveSettings = async (
         openingBalances?: Partial<OpeningBalances>;
         closedThrough?: Date | null;
         cardFees?: Omit<CardFeeRate, 'savedAt' | 'savedBy'>;
+        ownerName?: string | null;
     },
     userId: string,
 ): Promise<AccountingSettings> => {
@@ -69,6 +77,9 @@ export const saveSettings = async (
     }
     if (patch.closedThrough !== undefined) {
         payload.closedThrough = patch.closedThrough ? fromDate(patch.closedThrough) : null;
+    }
+    if (patch.ownerName !== undefined) {
+        payload.ownerName = patch.ownerName;
     }
     if (patch.openingBalances) {
         // Mezcla sobre lo que ya había: un PUT parcial no debe poner en cero los

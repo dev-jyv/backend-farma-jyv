@@ -251,6 +251,19 @@ export const listCashSessions = async (
     return paginate(sessions, filters.page, filters.limit);
 };
 
+/** Turnos abiertos de todas las cajas (SPEC 73): una lectura por turno abierto. */
+export const listOpenSessions = async (): Promise<CashSession[]> =>
+    (await collection().where('closedAt', '==', null).get()).docs.map(
+        (doc) => ({ id: doc.id, ...doc.data() }) as CashSession,
+    );
+
+/** El último turno cerrado, por `closedAt` (los abiertos ordenan al final). */
+export const getLastClosedSession = async (): Promise<CashSession | null> => {
+    const snapshot = await recentlyClosedQuery().get();
+    const closed = snapshot.docs.find((doc) => doc.data().closedAt);
+    return closed ? ({ id: closed.id, ...closed.data() } as CashSession) : null;
+};
+
 interface ReviewAdjustmentData {
     adjustmentStatus: 'approved' | 'rejected';
     adjustmentReviewedBy: string;

@@ -1,3 +1,4 @@
+import { WITHDRAWAL_DESTINATION_LABELS } from '../constants/expenses';
 import { CashSession, CashSessionSummary } from '../types';
 import { formatCurrency } from '../utils/currency';
 import { escapeHtml } from '../utils/html';
@@ -59,6 +60,13 @@ export const renderCashReportHtml = (input: {
                 formatCurrency(input.summary.supplierPayments),
             ] as [string, string]]
             : []),
+        // Retiros por destino (SPEC 73): solo los que tuvieron movimiento.
+        ...(['owner', 'bank', 'other'] as const)
+            .filter((key) => input.summary.withdrawalsByDestination?.[key])
+            .map((key): [string, string] => [
+                `  A ${WITHDRAWAL_DESTINATION_LABELS[key].toLowerCase()}`,
+                formatCurrency(input.summary.withdrawalsByDestination![key]),
+            ]),
         ['Gastos', formatCurrency(input.summary.movements.expenses.total)],
     ];
 

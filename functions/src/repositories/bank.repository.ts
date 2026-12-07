@@ -54,6 +54,39 @@ export const createAccount = async (input: {
     return { id: ref.id, ...payload };
 };
 
+/** Alta de cuenta dentro de una transacción (regularización, SPEC 73). Solo escribe. */
+export const writeAccountInTransaction = (
+    transaction: FirebaseFirestore.Transaction,
+    input: {
+        name: string;
+        bank: string;
+        openingBalance: number;
+        openingDate: Date;
+        createdBy: string;
+    },
+): BankAccount => {
+    const ref = accountsCollection().doc();
+    const payload = {
+        name: input.name,
+        bank: input.bank,
+        last4: null,
+        openingBalance: input.openingBalance,
+        openingDate: fromDate(input.openingDate),
+        isActive: true,
+        createdBy: input.createdBy,
+        createdAt: now(),
+        updatedBy: null,
+        updatedAt: null,
+    };
+    transaction.set(ref, payload);
+    return { id: ref.id, ...payload };
+};
+
+/** Todas las cuentas, leídas dentro de una transacción. */
+export const getAllAccountsInTransaction = async (
+    transaction: FirebaseFirestore.Transaction,
+): Promise<BankAccount[]> => (await transaction.get(accountsCollection())).docs.map(mapAccount);
+
 export const updateAccount = async (
     id: string,
     patch: {
@@ -169,6 +202,8 @@ export const createTransfer = async (input: {
         bankAccountId: input.accountId,
         occurredAt,
         createdAt: timestamp,
+        // Un traspaso a banco es un retiro con destino `bank` (SPEC 73).
+        ...(input.direction === 'toBank' ? { destination: 'bank' as const } : {}),
     };
 
     const bankPayload = {

@@ -1,4 +1,4 @@
-import { ExpenseCategory } from '../types';
+import { CashWithdrawalDestination, ExpenseCategory } from '../types';
 
 /**
  * Categorías de gasto donde el motivo corto no basta y hay que describir en qué
@@ -50,3 +50,20 @@ export const SUPPLIER_EXPENSE_BLOCKED_FROM_VERSION = '1.2.0';
 
 export const SUPPLIER_EXPENSE_BLOCKED_MESSAGE =
     'Para pagar a un proveedor usa Pagar a proveedor';
+
+/**
+ * Versión del POS desde la cual un retiro sin `destination` se rechaza (SPEC 73).
+ * Un POS anterior (o sin versión) lo sigue mandando desde su cola: se guarda
+ * como `other` con `destinationDefaulted`, porque un 400 trabaría la cola.
+ */
+export const WITHDRAWAL_DESTINATION_REQUIRED_FROM_VERSION = '1.2.0';
+
+export const WITHDRAWAL_DESTINATION_LABELS: Record<CashWithdrawalDestination, string> = {
+    owner: 'Socio',
+    bank: 'Banco',
+    other: 'Otro',
+};
+
+/** Descripción del retiro que representa los abonos a proveedor regularizados. */
+export const REGULARIZED_SUPPLIER_PAYMENTS_DESCRIPTION =
+    'Pagos a proveedor regularizados (SPEC 72)';
