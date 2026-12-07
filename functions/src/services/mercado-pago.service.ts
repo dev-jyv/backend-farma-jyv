@@ -54,7 +54,7 @@ interface MpOrderResponse {
   total_amount?: string;
   total_paid_amount?: string;
   config?: { point?: { terminal_id?: string } };
-  transactions?: { payments?: Array<{ id: string; amount: string }> };
+  transactions?: { payments?: Array<{ id: string; amount: string; reference_id?: string }> };
 }
 
 interface MpStoreResponse {
@@ -224,6 +224,7 @@ const mapOrder = (order: MpOrderResponse, amount?: string): PointOrder => ({
     '0.00',
     externalReference: order.external_reference,
     paymentId: order.transactions?.payments?.[0]?.id ?? null,
+    paymentReferenceId: order.transactions?.payments?.[0]?.reference_id ?? null,
 });
 
 interface MpTerminalsResponse {
@@ -527,6 +528,30 @@ export const getPayment = async (
         { method: 'GET' },
     );
     return mapPayment(payment);
+};
+
+/**
+ * Comisión real de un cobro (SPEC 74): `fee` es la suma de `fee_details` (con IVA,
+ * como la reporta Mercado Pago en México) y `null` si viene vacío; `netReceived`
+ * es `transaction_details.net_received_amount`.
+ */
+export const getPaymentFees = async (
+    paymentId: string,
+): Promise<{ fee: number | null; netReceived: number | null }> => {
+    const payment = await mpRequest<{
+        fee_details?: Array<{ amount?: number }>;
+        transaction_details?: { net_received_amount?: number | null };
+    }>(`/v1/payments/${paymentId}`, { method: 'GET' });
+    const amounts = (payment.fee_details ?? [])
+        .map((detail) => detail.amount)
+        .filter((amount): amount is number => typeof amount === 'number');
+    const net = payment.transaction_details?.net_received_amount;
+    return {
+        fee: amounts.length
+            ? amounts.reduce((cents, amount) => cents + Math.round(amount * 100), 0) / 100
+            : null,
+        netReceived: typeof net === 'number' ? net : null,
+    };
 };
 
 /** Entre varios intentos sobre la misma referencia, el aprobado manda. */

@@ -8,8 +8,10 @@ import {
     isSaleServiceItem,
     saleBusinessAt,
 } from '../types';
+import { CardFeesSummary, saleCardFee, tallyCardFees } from '../utils/card-fees';
 import { fromCents, toCents } from '../utils/taxes';
 import { APP_TIME_ZONE, getZonedYmd } from '../utils/timezone';
+import * as accountingRepo from '../repositories/accounting.repository';
 import * as salesRepo from '../repositories/sales.repository';
 import * as returnsRepo from '../repositories/sale-returns.repository';
 import * as movementsRepo from '../repositories/stock-movements.repository';
@@ -215,6 +217,12 @@ export interface ProfitReport {
     salesWithCost: number;
     /** Ventas sin costo capturado; su utilidad no se puede calcular. */
     salesWithoutCost: number;
+    /** Comisión de la terminal del periodo (SPEC 74), igual que en el estado de resultados. */
+    cardFees: CardFeesSummary;
+    /** Cobros con tarjeta cuya comisión salió de la tasa configurada. */
+    cardFeesEstimatedSales: number;
+    /** Cobros con tarjeta sin tasa configurada: aportan comisión 0. */
+    cardFeesUnconfiguredSales: number;
     byProduct: Array<{
         productId: string;
         productName: string;
@@ -223,6 +231,8 @@ export interface ProfitReport {
         cost: number;
         profit: number;
         marginRate: number;
+        /** Parte de la comisión de tarjeta prorrateada a este producto, sin IVA. */
+        cardFee: number;
     }>;
 }
 
@@ -236,7 +246,11 @@ const marginRate = (baseCents: number, costCents: number): number => {
 export const getProfitReport = async (
     filters: PeriodFilters & { limit?: number },
 ): Promise<ProfitReport> => {
-    const { sales, returns } = await loadPeriod(filters);
+    const [{ sales, returns }, settings] = await Promise.all([
+        loadPeriod(filters),
+        accountingRepo.getSettings(),
+    ]);
+    const feeHistory = settings.cardFees?.history ?? [];
 
     // Unidades devueltas por producto, para no acreditar utilidad de lo que regresó.
     const returnedByProduct = new Map<string, number>();
@@ -254,6 +268,7 @@ export const getProfitReport = async (
         quantity: number;
         baseCents: number;
         costCents: number;
+        cardFeeCents: number;
     }>();
 
     let revenueCents = 0;
@@ -269,6 +284,12 @@ export const getProfitReport = async (
             salesWithoutCost += 1;
         }
 
+        // Comisión de la venta repartida entre sus partidas por lo cobrado en cada una.
+        const feeCents = saleCardFee(sale, feeHistory).baseCents;
+        const lineNet = (item: Sale['items'][number]): number =>
+            toCents(item.netAmount ?? item.subtotal - item.discountAmount);
+        const saleNetCents = sale.items.reduce((total, item) => total + lineNet(item), 0);
+
         // Margen de **mercancía**: un servicio no tiene costo de venta y
         // aparecería con 100 % de utilidad. Su corte se lleva aparte.
         for (const item of sale.items.filter(isSaleProductItem)) {
@@ -282,7 +303,11 @@ export const getProfitReport = async (
                 quantity: 0,
                 baseCents: 0,
                 costCents: 0,
+                cardFeeCents: 0,
             };
+            if (feeCents > 0 && saleNetCents > 0) {
+                entry.cardFeeCents += Math.round(feeCents * lineNet(item) / saleNetCents);
+            }
             entry.quantity += item.quantity;
             entry.baseCents += itemBaseCents;
             entry.costCents += itemCostCents ?? 0;
@@ -301,6 +326,7 @@ export const getProfitReport = async (
     revenueCents -= refundBaseCents;
 
     const limit = filters.limit ?? 20;
+    const cardFees = tallyCardFees(sales, feeHistory);
 
     return {
         revenueBase: fromCents(revenueCents),
@@ -309,6 +335,9 @@ export const getProfitReport = async (
         marginRate: marginRate(revenueCents, costCents),
         salesWithCost,
         salesWithoutCost,
+        cardFees: cardFees.summary,
+        cardFeesEstimatedSales: cardFees.estimatedSales,
+        cardFeesUnconfiguredSales: cardFees.unconfiguredSales,
         byProduct: [...byProduct.entries()]
             .map(([productId, entry]) => ({
                 productId,
@@ -318,6 +347,7 @@ export const getProfitReport = async (
                 cost: fromCents(entry.costCents),
                 profit: fromCents(entry.baseCents - entry.costCents),
                 marginRate: marginRate(entry.baseCents, entry.costCents),
+                cardFee: fromCents(entry.cardFeeCents),
             }))
             .sort((a, b) => b.profit - a.profit)
             .slice(0, limit),

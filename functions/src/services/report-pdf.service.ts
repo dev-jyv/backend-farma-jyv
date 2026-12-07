@@ -34,7 +34,11 @@ const buildSummaryRows = (report: SalesReport): string => {
         ['Ticket promedio', formatCurrency(report.ticketAverage)],
         ['Devoluciones', `- ${formatCurrency(report.refundTotal)}`],
         ['Gastos del periodo', `- ${formatCurrency(report.expenses.total)}`],
-        ['Resultado (vendido - devoluciones - gastos)', formatCurrency(report.netResult)],
+        ['Comisión tarjeta (con IVA)', `- ${formatCurrency(report.cardFees.total)}`],
+        [
+            'Resultado (vendido - devoluciones - gastos - comisión tarjeta)',
+            formatCurrency(report.netResult),
+        ],
         ...report.totals.byPaymentMethod.map((entry) => [
             `${entry.label} (${entry.count})`,
             formatCurrency(entry.amount),

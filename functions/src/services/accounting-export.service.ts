@@ -96,11 +96,14 @@ export const incomeStatementCsv = (statement: IncomeStatement): string => {
     rows.push(
         ['Gastos de operación', 'Comisiones de doctores', -statement.operatingExpenses.commissions],
         ['Gastos de operación', 'Depreciación', -statement.operatingExpenses.depreciation],
+        ['Gastos de operación', 'Comisión por cobro con tarjeta',
+            -statement.operatingExpenses.cardFees.base],
         ['Resultado', 'Utilidad de operación', statement.operatingIncome],
         ['Fuera de resultados', EXTERNAL_SPENDING_LABEL, -statement.externalSpending.total],
         [],
         ['Impuestos', 'IVA trasladado', statement.taxes.ivaCharged],
         ['Impuestos', 'IVA acreditable', statement.taxes.ivaCreditable],
+        ['Impuestos', 'IVA de la comisión por tarjeta', statement.operatingExpenses.cardFees.iva],
         ['Impuestos', 'IVA por pagar', statement.taxes.ivaPayable],
         ['Impuestos', 'IEPS trasladado', statement.taxes.iepsCharged],
     );
@@ -313,6 +316,8 @@ export const incomeStatementPdf = (statement: IncomeStatement): Promise<Buffer> 
       ${expenseRows}
       ${pdfRow('Comisiones de doctores', statement.operatingExpenses.commissions, negativeLine)}
       ${pdfRow('Depreciación', statement.operatingExpenses.depreciation, negativeLine)}
+      ${pdfRow('Comisión por cobro con tarjeta', statement.operatingExpenses.cardFees.base,
+        negativeLine)}
       ${pdfRow('Total de gastos de operación', statement.operatingExpenses.total, negativeTotal)}
       ${pdfRow('Utilidad de operación', statement.operatingIncome, { total: true })}
       ${sectionRow('Fuera de resultados')}
@@ -325,6 +330,7 @@ export const incomeStatementPdf = (statement: IncomeStatement): Promise<Buffer> 
     <tbody>
       ${pdfRow('IVA trasladado', statement.taxes.ivaCharged)}
       ${pdfRow('IVA acreditable', statement.taxes.ivaCreditable)}
+      ${pdfRow('IVA de la comisión por tarjeta', statement.operatingExpenses.cardFees.iva)}
       ${pdfRow('IVA por pagar', statement.taxes.ivaPayable, { total: true })}
       ${pdfRow('IEPS trasladado', statement.taxes.iepsCharged)}
     </tbody>
