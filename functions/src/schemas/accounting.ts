@@ -213,10 +213,40 @@ export const openingBalancesSchema = z.object({
 export const updateAccountingSettingsSchema = z.object({
     startDate: isoDate.nullable().optional(),
     openingBalances: openingBalancesSchema.optional(),
+    /** Nombre del socio (SPEC 73); `null` lo borra. */
+    ownerName: z.string().trim().min(1).max(120).nullable().optional(),
 }).refine(
-    (data) => data.startDate !== undefined || data.openingBalances !== undefined,
+    (data) => data.startDate !== undefined || data.openingBalances !== undefined ||
+        data.ownerName !== undefined,
     { message: 'No hay nada que guardar' },
 );
+
+/** Fecha y hora de corte de la regularización: no puede estar en el futuro. */
+const cutoffAt = z.string().datetime({ offset: true }).refine(
+    (value) => new Date(value).getTime() <= Date.now(),
+    { message: 'La fecha de corte no puede estar en el futuro' },
+);
+
+/** Vista previa del asistente «Regularizar efectivo» (SPEC 73). */
+export const cashRegularizationPreviewQuerySchema = z.object({
+    cutoffAt,
+    countedCash: z.coerce.number().min(0).max(100_000_000),
+});
+
+/** Regularización del cajón (SPEC 73), solo admin. */
+export const cashRegularizationSchema = z.object({
+    countedCash: money,
+    cutoffAt,
+    split: z.object({ owner: money, other: money }),
+    /** Alta de la cuenta (p. ej. Mercado Pago) si todavía no existe. */
+    bankAccount: z.object({
+        name: z.string().trim().min(1).max(120),
+        openingBalance: signedMoney,
+        openingDate: isoDate,
+    }).optional(),
+    /** Confirma repetir una regularización ya hecha. */
+    confirmRepeat: z.boolean().optional(),
+});
 
 /**
  * Cierre de periodo. `through: null` reabre todo —es la única forma de deshacer

@@ -38,6 +38,7 @@ export const updateSettings = async (
     input: {
         startDate?: string | null;
         openingBalances?: Partial<OpeningBalances>;
+        ownerName?: string | null;
     },
     userId: string,
     roleSlug: string,
@@ -61,6 +62,7 @@ export const updateSettings = async (
                 ? { startDate: input.startDate ? new Date(input.startDate) : null }
                 : {}),
             ...(input.openingBalances ? { openingBalances: input.openingBalances } : {}),
+            ...(input.ownerName !== undefined ? { ownerName: input.ownerName } : {}),
         },
         userId,
     );

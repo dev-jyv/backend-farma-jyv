@@ -867,6 +867,14 @@ export const getBalanceSheet = async (filters: { asOf?: string } = {}): Promise<
         if (movement.supplierPaymentId) {
             continue;
         }
+        // Retiros de la regularización del cajón (SPEC 73) que representan abonos
+        // y gastos sin turno: esos ya restaron efectivo arriba y abajo.
+        if (
+            movement.regularizationPart === 'supplierPayments' ||
+            movement.regularizationPart === 'expenses'
+        ) {
+            continue;
+        }
         const amount = toCents(movement.amount);
         const byCash = (movement.paymentMethod ?? 'cash') === 'cash';
         if (movement.type === 'deposit') {

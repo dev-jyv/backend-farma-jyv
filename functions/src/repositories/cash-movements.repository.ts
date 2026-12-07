@@ -1,14 +1,129 @@
 import {
     CashBranch,
+    CashDepositSource,
     CashMovement,
     CashMovementType,
+    CashRegularizationPart,
+    CashWithdrawalDestination,
+    EquityMovementType,
     ExpenseCategory,
     ExpensePaymentMethod,
 } from '../types';
 import { db, fromDate, now } from '../utils/firestore';
 import { paginate } from '../utils/pagination';
+import { equityRef } from './accounting.repository';
 
 const collection = () => db().collection('cashMovements');
+
+export const movementRef = (id?: string) => (id ? collection().doc(id) : collection().doc());
+
+/** Depósito o retiro con lo que lleva ligado (SPEC 73). */
+export interface LinkedMovementInput {
+    cashSessionId: string | null;
+    type: 'deposit' | 'withdrawal';
+    amount: number;
+    reason: string;
+    description?: string;
+    createdBy: string;
+    createdByLabel?: string;
+    /** Fecha del movimiento; ausente = el instante de captura. */
+    occurredAt?: Date;
+    branch?: CashBranch;
+    destination?: CashWithdrawalDestination;
+    source?: CashDepositSource;
+    bankAccountId?: string;
+    destinationDefaulted?: boolean;
+    review?: boolean;
+    regularizationId?: string;
+    regularizationPart?: CashRegularizationPart;
+    reversesMovementId?: string;
+    /** Movimiento de capital que se escribe enfrente, con el mismo importe y fecha. */
+    equity?: {
+        type: EquityMovementType;
+        partner: string;
+        reversesEquityMovementId?: string;
+    };
+    /** Traspaso caja↔cuenta que se escribe enfrente (`in` = entra a la cuenta). */
+    bankTransfer?: { accountId: string; direction: 'in' | 'out' };
+}
+
+/**
+ * Escribe el movimiento y, en la **misma** transacción, su movimiento de capital
+ * y su traspaso bancario: si entrara solo una mitad, el dinero aparecería
+ * duplicado o desaparecido. Solo escribe; las lecturas las hace quien llama.
+ */
+export const writeLinkedMovement = (
+    transaction: FirebaseFirestore.Transaction,
+    input: LinkedMovementInput,
+    ref = collection().doc(),
+): CashMovement => {
+    const createdAt = now();
+    const occurredAt = input.occurredAt ? fromDate(input.occurredAt) : createdAt;
+    const equityDoc = input.equity ? equityRef() : null;
+    const bankDoc = input.bankTransfer ? db().collection('bankMovements').doc() : null;
+
+    const payload = {
+        cashSessionId: input.cashSessionId,
+        type: input.type,
+        amount: input.amount,
+        reason: input.reason,
+        category: null,
+        description: input.description ?? null,
+        createdBy: input.createdBy,
+        createdByLabel: input.createdByLabel ?? null,
+        paymentMethod: 'cash' as const,
+        bankAccountId: input.bankAccountId ?? null,
+        occurredAt,
+        createdAt,
+        ...(input.branch ? { branch: input.branch } : {}),
+        ...(input.destination ? { destination: input.destination } : {}),
+        ...(input.source ? { source: input.source } : {}),
+        ...(equityDoc ? { equityMovementId: equityDoc.id } : {}),
+        ...(bankDoc ? { bankMovementId: bankDoc.id } : {}),
+        ...(input.destinationDefaulted ? { destinationDefaulted: true } : {}),
+        ...(input.review ? { review: true } : {}),
+        ...(input.regularizationId ? { regularizationId: input.regularizationId } : {}),
+        ...(input.regularizationPart ? { regularizationPart: input.regularizationPart } : {}),
+        ...(input.reversesMovementId ? { reversesMovementId: input.reversesMovementId } : {}),
+    };
+    transaction.set(ref, payload);
+
+    if (equityDoc && input.equity) {
+        transaction.set(equityDoc, {
+            type: input.equity.type,
+            amount: input.amount,
+            occurredAt,
+            partner: input.equity.partner,
+            note: input.reason,
+            createdBy: input.createdBy,
+            createdByLabel: input.createdByLabel ?? null,
+            createdAt,
+            cashMovementId: ref.id,
+            ...(input.equity.reversesEquityMovementId
+                ? { reversesEquityMovementId: input.equity.reversesEquityMovementId }
+                : {}),
+        });
+    }
+    if (bankDoc && input.bankTransfer) {
+        // Mismo documento que un traspaso de bancos: `bank.service` lo suma solo.
+        transaction.set(bankDoc, {
+            accountId: input.bankTransfer.accountId,
+            direction: input.bankTransfer.direction,
+            amount: input.amount,
+            occurredAt,
+            concept: input.reason,
+            reference: null,
+            origin: 'transfer',
+            cashMovementId: ref.id,
+            reconciledAt: null,
+            reconciledBy: null,
+            createdBy: input.createdBy,
+            createdByLabel: input.createdByLabel ?? null,
+            createdAt,
+        });
+    }
+    return { id: ref.id, ...payload } as CashMovement;
+};
 
 export const listMovementsForSession = async (
     cashSessionId: string,
@@ -106,6 +221,7 @@ interface ListAllMovementsFilters {
     type?: CashMovementType;
     category?: ExpenseCategory;
     cashSessionId?: string;
+    destination?: CashWithdrawalDestination;
     page: number;
     limit: number;
 }
@@ -137,6 +253,11 @@ export const listAllMovements = async (
     }
     if (filters.category) {
         movements = movements.filter((movement) => movement.category === filters.category);
+    }
+    if (filters.destination) {
+        movements = movements.filter(
+            (movement) => movement.destination === filters.destination,
+        );
     }
     // Recorte después de filtrar: el `total` del `meta` es el del filtro aplicado.
     return paginate(movements, filters.page, filters.limit);
