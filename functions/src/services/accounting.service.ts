@@ -861,6 +861,12 @@ export const getBalanceSheet = async (filters: { asOf?: string } = {}): Promise<
     }
 
     for (const movement of movements) {
+        // El retiro (o su reverso) ligado a un abono a proveedor (SPEC 72) es el
+        // mismo efectivo que el abono, que ya se resta abajo: contarlo aquí
+        // también lo sacaría dos veces del cajón.
+        if (movement.supplierPaymentId) {
+            continue;
+        }
         const amount = toCents(movement.amount);
         const byCash = (movement.paymentMethod ?? 'cash') === 'cash';
         if (movement.type === 'deposit') {

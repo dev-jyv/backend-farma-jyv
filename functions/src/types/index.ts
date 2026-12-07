@@ -225,6 +225,10 @@ export type AuditAction =
     | 'supplierPayment.created'
     /** Cancelación de un abono por contrapartida; el original se conserva. */
     | 'supplierPayment.voided'
+    | 'supplierPayment.unreconciled'
+    | 'supplierPayment.unreconciled_resolved'
+    | 'invoice.payments_bulk'
+    | 'cash.supplier_expense_legacy'
     /** Corrección del vencimiento o del desglose de impuestos de una factura. */
     | 'invoice.updated'
     | 'fixedAsset.created'
@@ -591,6 +595,14 @@ export interface CashMovement {
     branch?: CashBranch;
     /** Pago de nómina que lo originó (retiro) o lo revierte (depósito). */
     payrollPaymentId?: string;
+    /**
+     * Abono a factura de proveedor que lo originó (retiro) o lo revierte
+     * (depósito), SPEC 72. El abono ya cuenta la salida de efectivo en el
+     * balance, así que el movimiento ligado no se cuenta otra vez.
+     */
+    supplierPaymentId?: string | null;
+    /** Gasto `supplier` de un POS anterior a SPEC 72: se aceptó para revisión. */
+    review?: boolean;
 }
 
 export type CashBranch = 'pharmacy' | 'services';
@@ -1009,7 +1021,26 @@ export interface SupplierPayment {
     voidedAt?: Timestamp | null;
     voidedBy?: string | null;
     voidReason?: string | null;
+    /**
+     * Turno del que salió el efectivo (SPEC 72). Con él, el abono escribió un
+     * `withdrawal` ligado por `supplierPaymentId` en la misma transacción.
+     */
+    cashSessionId?: string | null;
+    /**
+     * Ausente = aplicado. `unreconciled`: llegó de la cola del POS y excedía el
+     * saldo, así que no sumó a `paidTotal` (SPEC 72). `discarded`: un no
+     * conciliado que se resolvió sin aplicarlo a ninguna factura.
+     */
+    status?: SupplierPaymentStatus;
+    /** Resolución de un abono no conciliado. */
+    resolvedAt?: Timestamp | null;
+    resolvedBy?: string | null;
+    resolutionReason?: string | null;
+    /** Factura a la que estaba ligado antes de aplicarse a otra. */
+    originalInvoiceId?: string | null;
 }
+
+export type SupplierPaymentStatus = 'applied' | 'unreconciled' | 'discarded';
 
 export interface Invoice {
     id: string;
@@ -1839,6 +1870,11 @@ export interface CashSessionSummary {
      * antes de SPEC 53 no lo traen.
      */
     unreconciledCash: number;
+    /**
+     * Retiros por pago a proveedor (SPEC 72). Ya van dentro de
+     * `movements.withdrawals`: es un desglose, el esperado no cambia.
+     */
+    supplierPayments?: number;
 }
 
 export type PointOperatingMode = 'PDV' | 'STANDALONE' | 'UNDEFINED';

@@ -52,6 +52,13 @@ export const renderCashReportHtml = (input: {
         ]),
         ['Depósitos', formatCurrency(input.summary.movements.deposits.total)],
         ['Retiros', formatCurrency(input.summary.movements.withdrawals.total)],
+        // Desglose de los retiros (SPEC 72): solo si hubo, para no cambiar el ticket de siempre.
+        ...(input.summary.supplierPayments
+            ? [[
+                '  Pagos a proveedor',
+                formatCurrency(input.summary.supplierPayments),
+            ] as [string, string]]
+            : []),
         ['Gastos', formatCurrency(input.summary.movements.expenses.total)],
     ];
 

@@ -39,3 +39,14 @@ export const EXPENSE_CATEGORY_ORDER: ExpenseCategory[] = [
     'contingency',
     'other',
 ];
+
+/**
+ * Versión del POS desde la cual el gasto `supplier` se rechaza (SPEC 72): el
+ * pago a proveedor va por «Pagar a proveedor» y liquida la factura. Un POS sin
+ * versión o anterior lo sigue mandando desde su cola; rechazarlo la trabaría,
+ * así que se acepta con `review`.
+ */
+export const SUPPLIER_EXPENSE_BLOCKED_FROM_VERSION = '1.2.0';
+
+export const SUPPLIER_EXPENSE_BLOCKED_MESSAGE =
+    'Para pagar a un proveedor usa Pagar a proveedor';

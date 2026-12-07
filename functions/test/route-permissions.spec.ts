@@ -235,7 +235,7 @@ describe('cobertura de autorización de las rutas', () => {
         expect(sinDeclarar).toEqual([]);
     });
 
-    it('solo las descargas de reportes usan @RequireAnyPermission', () => {
+    it('solo las descargas de reportes y el abono a factura usan @RequireAnyPermission', () => {
         // Una ruta "esta área o aquella" es más ancha que una de un área: cada
         // una nueva tiene que ser una decisión consciente, como los @Public.
         const conVarias: string[] = [];
@@ -248,7 +248,10 @@ describe('cobertura de autorización de las rutas', () => {
                 }
             }
         }
-        expect(conVarias).toEqual([
+        expect(conVarias.sort()).toEqual([
+            // SPEC 72: el cajero abona desde el mostrador con `pos:write`; el
+            // controlador limita ese camino al efectivo de su turno o a tarjeta.
+            'InvoicesController.addPayment invoices:write|pos:write',
             'ReportExportsController.download dashboard:read|reportDownloads:read',
         ]);
     });

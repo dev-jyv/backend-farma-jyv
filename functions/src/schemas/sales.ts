@@ -571,6 +571,8 @@ export const createCashMovementSchema = z.object({
     reason: z.string().trim().min(1).max(200),
     category: expenseCategorySchema.optional(),
     description: z.string().trim().max(300).optional(),
+    /** Versión del POS (SPEC 72); ausente = POS anterior. */
+    appVersion: z.string().trim().max(40).optional(),
 }).refine(
     (data) => data.type !== 'expense' || data.category !== undefined,
     { message: 'La categoría es requerida para gastos', path: ['category'] },

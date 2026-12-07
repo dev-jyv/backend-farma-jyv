@@ -86,7 +86,15 @@ export const createInvoice = async (
     id: string,
     data: Omit<Invoice, 'id' | 'createdAt' | 'updatedAt' | 'createdBy' | 'updatedBy'>,
     userId: string,
-): Promise<Invoice> => {
+): Promise<Invoice> => (await createInvoiceWithPayment(id, data, userId)).invoice;
+
+export const createInvoiceWithPayment = async (
+    id: string,
+    data: Omit<Invoice, 'id' | 'createdAt' | 'updatedAt' | 'createdBy' | 'updatedBy'>,
+    userId: string,
+    /** Factura que nace pagada (SPEC 72): el abono va en la misma transacción. */
+    payment?: PaymentWriteInput,
+): Promise<{ invoice: Invoice; payment: SupplierPayment | null }> => {
     const firestore = db();
     const timestamp = now();
     const folioKey = normalizeInvoiceFolio(data.invoiceNumber);
@@ -104,7 +112,7 @@ export const createInvoice = async (
         updatedBy: userId,
     };
 
-    await firestore.runTransaction(async (transaction) => {
+    return firestore.runTransaction(async (transaction) => {
         // Por folio normalizado (SPEC 58) y, para las facturas anteriores sin
         // `folioKey`, por el texto exacto. Las dos dentro de la transacción: dos
         // altas simultáneas del mismo folio no pueden pasar las dos.
@@ -118,10 +126,21 @@ export const createInvoice = async (
         if ((byKey && !byKey.empty) || !byText.empty) {
             throw conflict('Ya existe una factura con ese número para este proveedor');
         }
+        const context = payment
+            ? await readPaymentContext(transaction, data.supplierId, payment)
+            : null;
         transaction.set(collection().doc(id), payload);
+        if (!payment || !context) {
+            return { invoice: { id, ...payload } as Invoice, payment: null };
+        }
+        const written = writePaymentInTransaction(
+            transaction,
+            { id, ...payload } as Invoice,
+            { ...payment, supplierName: context.supplierName },
+            timestamp,
+        );
+        return { invoice: written.invoice, payment: written.payment };
     });
-
-    return { id, ...payload };
 };
 
 export const generateInvoiceId = (): string => collection().doc().id;
@@ -197,8 +216,20 @@ export const voidPayment = async (
         if (payment.amount < 0) {
             throw badRequest('Una contrapartida no se cancela: cancela el abono original');
         }
+        // Un no conciliado nunca sumó a la factura: se resuelve, no se cancela.
+        if (payment.status === 'unreconciled' || payment.status === 'discarded') {
+            throw badRequest('Este abono no está aplicado: resuélvelo en «No conciliados»');
+        }
 
         const invoiceRef = collection().doc(payment.invoiceId);
+        // SPEC 72: si el efectivo salió de un turno que sigue abierto, el reverso
+        // regresa al mismo turno. Cerrado, no se toca: lo arregla el ajuste de corte.
+        const sessionDoc = payment.cashSessionId
+            ? await transaction.get(db().collection('cashSessions').doc(payment.cashSessionId))
+            : null;
+        const reverseToSession = sessionDoc?.exists && !sessionDoc.data()?.closedAt
+            ? sessionDoc.id
+            : null;
         const invoiceDoc = await transaction.get(invoiceRef);
         if (!invoiceDoc.exists) {
             throw notFound('Factura');
@@ -225,9 +256,28 @@ export const voidPayment = async (
             createdByLabel: input.userLabel ?? null,
             createdAt: timestamp,
             voidsPaymentId: paymentId,
+            cashSessionId: reverseToSession,
         };
 
         transaction.set(reversalRef, reversal);
+        if (reverseToSession) {
+            transaction.set(db().collection('cashMovements').doc(), {
+                cashSessionId: reverseToSession,
+                type: 'deposit',
+                amount: payment.amount,
+                reason: `Cancelación de pago a proveedor: ${input.reason}`,
+                category: null,
+                description: null,
+                createdBy: input.userId,
+                createdByLabel: input.userLabel ?? null,
+                paymentMethod: 'cash',
+                bankAccountId: null,
+                occurredAt: timestamp,
+                createdAt: timestamp,
+                branch: 'pharmacy',
+                supplierPaymentId: paymentId,
+            });
+        }
         transaction.update(paymentRef, {
             voidedAt: timestamp,
             voidedBy: input.userId,
@@ -281,6 +331,164 @@ export const listPaymentsForInvoice = async (
     return payments.sort((a, b) => b.paidAt.toMillis() - a.paidAt.toMillis());
 };
 
+export type PaymentWriteInput = {
+    amount: number;
+    paymentMethod: SupplierPayment['paymentMethod'];
+    paidAt?: Date;
+    reference?: string;
+    notes?: string;
+    /** Cuenta de la que salió el pago, cuando no fue en efectivo. */
+    bankAccountId?: string;
+    createdBy: string;
+    createdByLabel?: string;
+    /** Turno del que sale el efectivo (SPEC 72). */
+    cashSessionId?: string;
+    /** De la cola del POS: si excede el saldo, queda no conciliado (SPEC 72). */
+    offline?: boolean;
+    /**
+     * Regla de acceso al turno (`assertCanAccessSession`). La pasa el servicio
+     * para que el repositorio no dependa de otro servicio.
+     */
+    assertSessionAccess?: (session: { openedBy: string }) => void;
+};
+
+type SessionData = { openedBy: string; closedAt?: unknown };
+
+/**
+ * Lecturas del abono que hay que hacer antes de cualquier escritura de la
+ * transacción: el turno (si sale del cajón) y el proveedor, para el motivo del
+ * retiro y para rechazar un proveedor inactivo.
+ */
+export const readPaymentContext = async (
+    transaction: FirebaseFirestore.Transaction,
+    supplierId: string,
+    input: Pick<PaymentWriteInput, 'cashSessionId' | 'assertSessionAccess'>,
+): Promise<{ supplierName: string }> => {
+    const firestore = db();
+    const [supplierDoc, sessionDoc] = await Promise.all([
+        transaction.get(firestore.collection('suppliers').doc(supplierId)),
+        input.cashSessionId
+            ? transaction.get(firestore.collection('cashSessions').doc(input.cashSessionId))
+            : Promise.resolve(null),
+    ]);
+    if (!supplierDoc.exists) {
+        throw notFound('Proveedor');
+    }
+    if (supplierDoc.data()?.isActive === false) {
+        throw badRequest('El proveedor no está activo');
+    }
+    if (sessionDoc) {
+        if (!sessionDoc.exists) {
+            throw badRequest('El turno de caja no existe');
+        }
+        const session = sessionDoc.data() as SessionData;
+        if (session.closedAt) {
+            throw conflict('El turno de caja ya está cerrado', 'SESSION_CLOSED');
+        }
+        input.assertSessionAccess?.(session);
+    }
+    return { supplierName: String(supplierDoc.data()?.name ?? '') };
+};
+
+/**
+ * Escribe el abono, su retiro ligado (si sale del cajón) y el saldo de la
+ * factura. Solo escrituras: las lecturas ya pasaron por `readPaymentContext` y
+ * la factura se leyó en la misma transacción.
+ *
+ * Un abono `offline` que excede el saldo se guarda como `unreconciled`: no
+ * suma a `paidTotal`, pero su retiro sí se escribe porque el efectivo ya salió
+ * del cajón y el corte tiene que cuadrar.
+ */
+export const writePaymentInTransaction = (
+    transaction: FirebaseFirestore.Transaction,
+    invoice: Invoice,
+    input: PaymentWriteInput & { supplierName: string },
+    timestamp: FirebaseFirestore.Timestamp,
+): { payment: SupplierPayment; invoice: Invoice; movementId: string | null } => {
+    // `legacy` (sin `paidTotal`) se da por saldada; abonarle sería registrar
+    // un pago contra una deuda que este módulo declaró inexistente.
+    if (invoice.paidTotal === undefined) {
+        throw badRequest(
+            'Esta factura es anterior a cuentas por pagar y se dio por saldada',
+        );
+    }
+
+    const balance = invoice.totalAmount - invoice.paidTotal;
+    // Un centavo de tolerancia, el mismo que valida el desglose: el abono
+    // que cierra la factura no tiene por qué caer al céntimo exacto.
+    const exceeds = input.amount > balance + 0.01;
+    if (exceeds && !input.offline) {
+        throw badRequest(
+            `El abono supera el saldo de la factura (${balance.toFixed(2)})`,
+        );
+    }
+
+    const paymentRef = paymentsCollection().doc();
+    const paidAt = input.paidAt ? fromDate(input.paidAt) : timestamp;
+    const payment = {
+        invoiceId: invoice.id,
+        supplierId: invoice.supplierId,
+        amount: input.amount,
+        paymentMethod: input.paymentMethod,
+        paidAt,
+        reference: input.reference ?? null,
+        notes: input.notes ?? null,
+        bankAccountId: input.paymentMethod === 'cash'
+            ? null
+            : (input.bankAccountId ?? null),
+        createdBy: input.createdBy,
+        createdByLabel: input.createdByLabel ?? null,
+        createdAt: timestamp,
+        cashSessionId: input.cashSessionId ?? null,
+        ...(exceeds ? { status: 'unreconciled' as const, resolvedAt: null } : {}),
+    };
+    transaction.set(paymentRef, payment);
+
+    let movementId: string | null = null;
+    if (input.cashSessionId) {
+        const movementRef = db().collection('cashMovements').doc();
+        movementId = movementRef.id;
+        transaction.set(movementRef, {
+            cashSessionId: input.cashSessionId,
+            type: 'withdrawal',
+            amount: input.amount,
+            reason: `Pago a ${input.supplierName}, factura ${invoice.invoiceNumber}`,
+            category: null,
+            description: null,
+            createdBy: input.createdBy,
+            createdByLabel: input.createdByLabel ?? null,
+            paymentMethod: 'cash',
+            bankAccountId: null,
+            occurredAt: timestamp,
+            createdAt: timestamp,
+            branch: 'pharmacy',
+            supplierPaymentId: paymentRef.id,
+        });
+    }
+
+    if (exceeds) {
+        return { payment: { id: paymentRef.id, ...payment }, invoice, movementId };
+    }
+
+    // Redondeo a centavos: sumar flotantes abono tras abono deja un saldo de
+    // 0.0000001 que nunca llega a "pagada".
+    const paidTotal = Math.round((invoice.paidTotal + input.amount) * 100) / 100;
+    const outstanding = isOutstanding(invoice.totalAmount, paidTotal);
+    transaction.update(collection().doc(invoice.id), {
+        paidTotal,
+        outstanding,
+        lastPaymentAt: paidAt,
+        updatedAt: timestamp,
+        updatedBy: input.createdBy,
+    });
+
+    return {
+        payment: { id: paymentRef.id, ...payment },
+        invoice: { ...invoice, paidTotal, outstanding, lastPaymentAt: paidAt },
+        movementId,
+    };
+};
+
 /**
  * Registra un abono y actualiza el saldo de la factura **en una transacción**.
  *
@@ -289,85 +497,117 @@ export const listPaymentsForInvoice = async (
  * actualizado sin el abono deja dinero sin rastro de a quién se le dio. La
  * lectura de la factura ocurre dentro de la transacción, así que dos abonos
  * simultáneos no pueden sobregirar la factura: el segundo reintenta contra el
- * saldo ya actualizado.
+ * saldo ya actualizado. Con `cashSessionId` el retiro del turno va en la misma
+ * transacción (SPEC 72).
  */
 export const registerPayment = async (
     invoiceId: string,
-    input: {
-        amount: number;
-        paymentMethod: SupplierPayment['paymentMethod'];
-        paidAt?: Date;
-        reference?: string;
-        notes?: string;
-        /** Cuenta de la que salió el pago, cuando no fue en efectivo. */
-        bankAccountId?: string;
-        createdBy: string;
-        createdByLabel?: string;
-    },
-): Promise<{ payment: SupplierPayment; invoice: Invoice }> => {
-    const firestore = db();
+    input: PaymentWriteInput,
+): Promise<{ payment: SupplierPayment; invoice: Invoice; movementId: string | null }> => {
     const invoiceRef = collection().doc(invoiceId);
-    const paymentRef = paymentsCollection().doc();
     const timestamp = now();
 
-    return firestore.runTransaction(async (transaction) => {
+    return db().runTransaction(async (transaction) => {
         const invoiceDoc = await transaction.get(invoiceRef);
         if (!invoiceDoc.exists) {
             throw notFound('Factura');
         }
         const invoice = mapInvoice(invoiceDoc);
+        const { supplierName } = await readPaymentContext(
+            transaction, invoice.supplierId, input,
+        );
+        return writePaymentInTransaction(
+            transaction, invoice, { ...input, supplierName }, timestamp,
+        );
+    });
+};
 
-        // `legacy` (sin `paidTotal`) se da por saldada; abonarle sería registrar
-        // un pago contra una deuda que este módulo declaró inexistente.
+/** Abonos no conciliados pendientes de resolver (SPEC 72). */
+export const listUnreconciledPayments = async (): Promise<SupplierPayment[]> => {
+    const snapshot = await paymentsCollection()
+        .where('status', '==', 'unreconciled')
+        .get();
+    return snapshot.docs
+        .map((doc) => ({ id: doc.id, ...doc.data() }) as SupplierPayment)
+        .sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis());
+};
+
+/**
+ * Resuelve un abono no conciliado (SPEC 72): `apply` lo liga a otra factura del
+ * mismo proveedor con saldo y le suma el importe; `discard` lo cierra sin tocar
+ * ninguna factura. Su retiro de caja, si lo hubo, no cambia: el efectivo salió.
+ */
+export const resolveUnreconciledPayment = async (
+    paymentId: string,
+    input: { action: 'apply' | 'discard'; invoiceId?: string; reason: string; userId: string },
+): Promise<{ payment: SupplierPayment; invoice: Invoice | null }> => {
+    const paymentRef = paymentsCollection().doc(paymentId);
+    const timestamp = now();
+
+    return db().runTransaction(async (transaction) => {
+        const paymentDoc = await transaction.get(paymentRef);
+        if (!paymentDoc.exists) {
+            throw notFound('Abono');
+        }
+        const payment = { id: paymentDoc.id, ...paymentDoc.data() } as SupplierPayment;
+        if (payment.status !== 'unreconciled') {
+            throw conflict('Este abono no está pendiente de conciliar');
+        }
+
+        const resolution = {
+            resolvedAt: timestamp,
+            resolvedBy: input.userId,
+            resolutionReason: input.reason,
+        };
+
+        if (input.action === 'discard') {
+            transaction.update(paymentRef, { ...resolution, status: 'discarded' });
+            return {
+                payment: { ...payment, ...resolution, status: 'discarded' as const },
+                invoice: null,
+            };
+        }
+
+        const invoiceRef = collection().doc(input.invoiceId!);
+        const invoiceDoc = await transaction.get(invoiceRef);
+        if (!invoiceDoc.exists) {
+            throw notFound('Factura');
+        }
+        const invoice = mapInvoice(invoiceDoc);
+        if (invoice.supplierId !== payment.supplierId) {
+            throw badRequest('La factura es de otro proveedor');
+        }
         if (invoice.paidTotal === undefined) {
             throw badRequest(
                 'Esta factura es anterior a cuentas por pagar y se dio por saldada',
             );
         }
-
         const balance = invoice.totalAmount - invoice.paidTotal;
-        // Un centavo de tolerancia, el mismo que valida el desglose: el abono
-        // que cierra la factura no tiene por qué caer al céntimo exacto.
-        if (input.amount > balance + 0.01) {
+        if (payment.amount > balance + 0.01) {
             throw badRequest(
                 `El abono supera el saldo de la factura (${balance.toFixed(2)})`,
             );
         }
 
-        const paidAt = input.paidAt ? fromDate(input.paidAt) : timestamp;
-        const payment = {
-            invoiceId,
-            supplierId: invoice.supplierId,
-            amount: input.amount,
-            paymentMethod: input.paymentMethod,
-            paidAt,
-            reference: input.reference ?? null,
-            notes: input.notes ?? null,
-            bankAccountId: input.paymentMethod === 'cash'
-                ? null
-                : (input.bankAccountId ?? null),
-            createdBy: input.createdBy,
-            createdByLabel: input.createdByLabel ?? null,
-            createdAt: timestamp,
-        };
-
-        // Redondeo a centavos: sumar flotantes abono tras abono deja un saldo de
-        // 0.0000001 que nunca llega a "pagada".
-        const paidTotal = Math.round((invoice.paidTotal + input.amount) * 100) / 100;
-
-        transaction.set(paymentRef, payment);
+        const paidTotal = Math.round((invoice.paidTotal + payment.amount) * 100) / 100;
         const outstanding = isOutstanding(invoice.totalAmount, paidTotal);
+        const applied = {
+            ...resolution,
+            status: 'applied' as const,
+            invoiceId: invoice.id,
+            originalInvoiceId: payment.invoiceId,
+        };
+        transaction.update(paymentRef, applied);
         transaction.update(invoiceRef, {
             paidTotal,
             outstanding,
-            lastPaymentAt: paidAt,
+            lastPaymentAt: payment.paidAt,
             updatedAt: timestamp,
-            updatedBy: input.createdBy,
+            updatedBy: input.userId,
         });
-
         return {
-            payment: { id: paymentRef.id, ...payment },
-            invoice: { ...invoice, paidTotal, outstanding, lastPaymentAt: paidAt },
+            payment: { ...payment, ...applied },
+            invoice: { ...invoice, paidTotal, outstanding, lastPaymentAt: payment.paidAt },
         };
     });
 };

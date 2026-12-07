@@ -38,6 +38,8 @@ export const createMovement = async (input: {
     bankAccountId?: string;
     /** Ausente = farmacia; solo se escribe si viene (SPEC 70). */
     branch?: CashBranch;
+    /** Gasto `supplier` de un POS anterior a SPEC 72, para revisión. */
+    review?: boolean;
 }): Promise<CashMovement> => {
     const createdAt = now();
     const payload = {
@@ -57,6 +59,7 @@ export const createMovement = async (input: {
         occurredAt: input.occurredAt ? fromDate(input.occurredAt) : createdAt,
         createdAt,
         ...(input.branch ? { branch: input.branch } : {}),
+        ...(input.review ? { review: true } : {}),
     };
     const ref = await collection().add(payload);
     return { id: ref.id, ...payload };

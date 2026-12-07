@@ -1,4 +1,9 @@
-import { EXPENSE_CATEGORIES_REQUIRING_DESCRIPTION } from '../constants/expenses';
+import {
+    EXPENSE_CATEGORIES_REQUIRING_DESCRIPTION,
+    SUPPLIER_EXPENSE_BLOCKED_FROM_VERSION,
+    SUPPLIER_EXPENSE_BLOCKED_MESSAGE,
+} from '../constants/expenses';
+import { isVersionAtLeast } from '../utils/version';
 import {
     CashAdjustmentStatus,
     CashBranch,
@@ -127,6 +132,8 @@ const buildSummary = (
         withdrawals: emptyMovement(),
         expenses: emptyMovement(),
     };
+    // Desglose de retiros por pago a proveedor (SPEC 72), neto de cancelaciones.
+    let supplierPaymentsTotal = 0;
 
     for (const movement of movements) {
         const signed = movement.type === 'deposit' ? movement.amount : -movement.amount;
@@ -135,6 +142,9 @@ const buildSummary = (
             sawServices = true;
         } else {
             cashInDrawerNet += signed;
+        }
+        if (movement.supplierPaymentId) {
+            supplierPaymentsTotal -= signed;
         }
         if (movement.type === 'deposit') {
             movementTotals.deposits.count += 1;
@@ -186,6 +196,7 @@ const buildSummary = (
             grandTotal: round(grandTotal - returnTotals.total),
             cashInDrawer,
             unreconciledCash,
+            supplierPayments: round(supplierPaymentsTotal),
             // El bloque solo existe si el turno vio servicios: un corte de un turno
             // sin ellos queda **byte a byte** como el de antes.
             ...(sawServices
@@ -680,8 +691,18 @@ export const addMovement = async (
         category?: ExpenseCategory;
         description?: string;
         createdByLabel?: string;
+        /** Versión del POS (SPEC 72); ausente = POS anterior. */
+        appVersion?: string;
     },
 ): Promise<CashMovement> => {
+    // SPEC 72: el pago a proveedor liquida la factura desde «Pagar a proveedor».
+    // Un POS anterior lo sigue mandando desde su cola: se acepta para revisión.
+    const supplierExpense = input.type === 'expense' && input.category === 'supplier';
+    const legacySupplierExpense = supplierExpense &&
+        !isVersionAtLeast(input.appVersion, SUPPLIER_EXPENSE_BLOCKED_FROM_VERSION);
+    if (supplierExpense && !legacySupplierExpense) {
+        throw badRequest(SUPPLIER_EXPENSE_BLOCKED_MESSAGE);
+    }
     const session = await cashSessionsRepo.getCashSessionById(id);
     if (!session) {
         throw notFound('Turno de caja');
@@ -696,7 +717,7 @@ export const addMovement = async (
     if (!input.reason.trim()) {
         throw badRequest('El motivo es requerido');
     }
-    return cashMovementsRepo.createMovement({
+    const movement = await cashMovementsRepo.createMovement({
         cashSessionId: id,
         type: input.type,
         amount: input.amount,
@@ -705,7 +726,25 @@ export const addMovement = async (
         description: input.description?.trim() || undefined,
         createdBy: userId,
         createdByLabel: input.createdByLabel?.trim() || undefined,
+        ...(legacySupplierExpense ? { review: true } : {}),
     });
+    if (legacySupplierExpense) {
+        await recordAudit({
+            action: 'cash.supplier_expense_legacy',
+            entity: 'cashMovement',
+            entityId: movement.id,
+            summary: `Gasto a proveedor de ${input.amount.toFixed(2)} desde un POS anterior ` +
+                `(${input.appVersion ?? 'sin versión'}): no liquida ninguna factura, revisar`,
+            userId,
+            roleSlug,
+            metadata: {
+                cashSessionId: id,
+                amount: input.amount,
+                appVersion: input.appVersion ?? null,
+            },
+        });
+    }
+    return movement;
 };
 
 /**
