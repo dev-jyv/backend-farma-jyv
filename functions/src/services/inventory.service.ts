@@ -634,7 +634,10 @@ const persistEntryItems = async (input: {
                 totalStock: FieldValue.increment(stockDeltaByProduct.get(productId) ?? 0),
                 updatedAt: timestamp,
                 ...(lastCostPrice !== undefined
-                    ? { [`lastCostPriceBySupplier.${input.supplierId}`]: lastCostPrice }
+                    ? {
+                        [`lastCostPriceBySupplier.${input.supplierId}`]: lastCostPrice,
+                        lastCostSupplierId: input.supplierId,
+                    }
                     : {}),
             });
         }

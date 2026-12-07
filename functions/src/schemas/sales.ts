@@ -702,6 +702,8 @@ export const reportExportQuerySchema = z.object({
     days: z.coerce.number().int().min(1).max(365).optional(),
     /** Recibo de nómina (`recibo-nomina`, SPEC 70). */
     paymentId: z.string().trim().min(1).max(128).optional(),
+    /** Pedido a proveedor (`pedido-proveedor`, SPEC 75). */
+    orderId: z.string().trim().min(1).max(128).optional(),
 });
 
 /**

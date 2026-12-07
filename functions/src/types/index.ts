@@ -402,6 +402,10 @@ export interface Product {
     isActive: boolean;
     suppliers?: string[];
     lastCostPriceBySupplier?: Record<string, number>;
+    /** Proveedor de la última entrada que capturó costo (SPEC 75). */
+    lastCostSupplierId?: string;
+    /** Proveedor al que se le pide por omisión en el pedido sugerido (SPEC 75). */
+    preferredSupplierId?: string;
     /**
      * Última vez que cambió `salePrice` / `isActive` (SPEC 56). `updatedAt` no
      * sirve para eso: sube con cada venta y cada entrada. Con ellos un PATCH de la

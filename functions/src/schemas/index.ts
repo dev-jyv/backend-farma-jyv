@@ -15,3 +15,4 @@ export * from './assistant';
 export * from './pos-health';
 export * from './coupons';
 export * from './payroll';
+export * from './purchase-orders';

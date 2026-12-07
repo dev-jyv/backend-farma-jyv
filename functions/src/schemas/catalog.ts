@@ -148,6 +148,8 @@ export const updateProductSchema = z
         boxQuantity: boxQuantitySchema.nullable().optional(),
         boxPrice: positiveMoney.nullable().optional(),
         boxBarcode: barcodeSchema.nullable().optional(),
+        /** Proveedor por omisión del pedido sugerido (SPEC 75); `null` lo quita. */
+        preferredSupplierId: z.string().trim().min(1).max(128).nullable().optional(),
         /**
          * `updatedAt` remoto de la copia con la que editó la caja (SPEC 56). Si
          * el panel cambió `salePrice` o `isActive` después y el PATCH los toca,
