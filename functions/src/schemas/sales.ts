@@ -565,13 +565,51 @@ export const expenseCategorySchema = z.enum([
 import { EXPENSE_CATEGORIES_REQUIRING_DESCRIPTION } from '../constants/expenses';
 
 
+/**
+ * Destino del retiro y origen del depósito (SPEC 73). `destination` no es
+ * obligatorio en el esquema: un POS anterior lo omite y el servicio decide por
+ * `appVersion` si lo rechaza o lo guarda como `other`.
+ */
+const movementDestinationFields = {
+    destination: z.enum(['owner', 'bank', 'other']).optional(),
+    bankAccountId: z.string().trim().min(1).max(128).optional(),
+    source: z.enum(['owner', 'other']).optional(),
+};
+
+/** Reglas de destino que no dependen de la versión del POS. */
+const destinationIsComplete = (data: {
+    type: string;
+    destination?: string;
+    bankAccountId?: string;
+    description?: string;
+}): boolean => {
+    if (data.type !== 'withdrawal' || !data.destination) {
+        return true;
+    }
+    if (data.destination === 'bank') {
+        return Boolean(data.bankAccountId);
+    }
+    if (data.destination === 'other') {
+        return Boolean(data.description?.trim());
+    }
+    return true;
+};
+
+const DESTINATION_INCOMPLETE = {
+    message: 'Un retiro a banco lleva la cuenta y uno a «otro» lleva descripción',
+    path: ['destination'],
+};
+
 export const createCashMovementSchema = z.object({
     type: z.enum(['deposit', 'withdrawal', 'expense']),
     amount: positiveMoney,
     reason: z.string().trim().min(1).max(200),
     category: expenseCategorySchema.optional(),
     description: z.string().trim().max(300).optional(),
-}).refine(
+    /** Versión del POS (SPEC 72); ausente = POS anterior. */
+    appVersion: z.string().trim().max(40).optional(),
+    ...movementDestinationFields,
+}).refine(destinationIsComplete, DESTINATION_INCOMPLETE).refine(
     (data) => data.type !== 'expense' || data.category !== undefined,
     { message: 'La categoría es requerida para gastos', path: ['category'] },
 ).refine(
@@ -594,6 +632,20 @@ export const createCashBoxMovementSchema = z.object({
     cashSessionId: z.string().trim().min(1).optional(),
     /** Rama del efectivo (SPEC 70); ausente = farmacia. */
     branch: z.enum(['pharmacy', 'services']).optional(),
+    description: z.string().trim().max(300).optional(),
+    /** Versión del POS (SPEC 73); el panel no la manda. */
+    appVersion: z.string().trim().max(40).optional(),
+    /** Fecha del movimiento; ausente = ahora. No puede estar en el futuro. */
+    occurredAt: z.string().datetime().refine(
+        (value) => new Date(value).getTime() <= Date.now() + 5 * 60 * 1000,
+        { message: 'La fecha no puede estar en el futuro' },
+    ).optional(),
+    ...movementDestinationFields,
+}).refine(destinationIsComplete, DESTINATION_INCOMPLETE);
+
+/** Cancelación de un retiro o depósito (SPEC 73): se escribe su reverso. */
+export const cancelCashMovementSchema = z.object({
+    reason: z.string().trim().min(5, 'El motivo debe tener al menos 5 caracteres').max(300),
 });
 
 export const listCashSessionsQuerySchema = z.object({
@@ -633,6 +685,8 @@ export const listCashMovementsQuerySchema = z.object({
     type: z.enum(['deposit', 'withdrawal', 'expense']).optional(),
     category: expenseCategorySchema.optional(),
     cashSessionId: z.string().optional(),
+    /** Destino del retiro (SPEC 73). */
+    destination: z.enum(['owner', 'bank', 'other']).optional(),
     ...paginationFields,
 });
 
@@ -700,6 +754,8 @@ export const reportExportQuerySchema = z.object({
     days: z.coerce.number().int().min(1).max(365).optional(),
     /** Recibo de nómina (`recibo-nomina`, SPEC 70). */
     paymentId: z.string().trim().min(1).max(128).optional(),
+    /** Pedido a proveedor (`pedido-proveedor`, SPEC 75). */
+    orderId: z.string().trim().min(1).max(128).optional(),
 });
 
 /**

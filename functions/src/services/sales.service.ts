@@ -632,7 +632,27 @@ const resolvePointPayment = async (input: {
         amount: order.amount,
         terminalId: order.terminalId,
         externalReference: order.externalReference,
+        ...(await readPointFees(order)),
     };
+};
+
+/**
+ * Comisión real del cobro Point (SPEC 74). Si la lectura falla la venta sigue igual
+ * y su comisión se estima con la tasa configurada (`fee: null`).
+ */
+const readPointFees = async (
+    order: { paymentId: string | null; paymentReferenceId?: string | null },
+): Promise<{ fee: number | null; netReceived: number | null }> => {
+    const paymentId = order.paymentReferenceId ?? order.paymentId;
+    if (!paymentId) {
+        return { fee: null, netReceived: null };
+    }
+    try {
+        return await mercadoPagoService.getPaymentFees(paymentId);
+    } catch (error) {
+        console.warn('No se pudo leer la comisión del cobro Point', { paymentId, error });
+        return { fee: null, netReceived: null };
+    }
 };
 
 /**
@@ -2709,6 +2729,9 @@ export const syncPointPaymentFromOrder = async (orderId: string): Promise<Sale |
         amount: order.amount,
         terminalId: order.terminalId,
         externalReference: order.externalReference,
+        // La comisión ya leída no se pierde al refrescar el estado (SPEC 74).
+        fee: sale.pointPayment?.fee ?? null,
+        netReceived: sale.pointPayment?.netReceived ?? null,
     };
     await salesRepo.updateSalePointPayment(sale.id, pointPayment);
 

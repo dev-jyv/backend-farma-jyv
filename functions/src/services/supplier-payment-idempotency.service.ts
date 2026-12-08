@@ -26,6 +26,11 @@ export type SupplierPaymentResult = { payment: SupplierPayment; invoice: Invoice
 
 export const runIdempotentSupplierPayment = async (input: {
     userId: string;
+    /**
+     * Caja que capturó el abono: con él la llave es `<deviceId>:…` y no cambia si
+     * otro usuario sincroniza la cola de esa caja (como SPEC 54 en entradas).
+     */
+    deviceId?: string;
     invoiceId: string;
     key?: string;
     /**
@@ -40,7 +45,16 @@ export const runIdempotentSupplierPayment = async (input: {
         return input.run();
     }
 
-    const ref = db().collection(COLLECTION).doc(`${input.userId}:${SCOPE}:${input.key}`);
+    const keys = db().collection(COLLECTION);
+    const legacyRef = keys.doc(`${input.userId}:${SCOPE}:${input.key}`);
+    let ref = legacyRef;
+    if (input.deviceId) {
+        ref = keys.doc(`${input.deviceId}:${SCOPE}:${input.key}`);
+        // Un intento anterior sin `deviceId` dejó la llave por usuario: se respeta.
+        if ((await legacyRef.get()).exists) {
+            ref = legacyRef;
+        }
+    }
 
     try {
         // `create` falla si otro intento simultáneo ya la reservó: dos envíos en

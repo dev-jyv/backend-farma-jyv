@@ -285,11 +285,14 @@ const soldQuantityByProduct = (sales: Sale[]): Map<string, number> => {
     return sold;
 };
 
-export const getReorderSuggestions = async (options: {
+/**
+ * Las líneas sugeridas **sin tope**, con el catálogo y los lotes que leyó para
+ * calcularlas: el pedido por proveedor (SPEC 75) las agrupa sin volver a leer.
+ */
+export const loadReorderLines = async (options: {
     windowDays?: number;
     coverDays?: number;
-    limit?: number;
-} = {}): Promise<ReorderReport> => {
+} = {}): Promise<ReorderReport & { products: Product[]; batches: Batch[] }> => {
     const windowDays = options.windowDays ?? 30;
     const coverDays = options.coverDays ?? 7;
     const [products, batches, { items: sales }] = await Promise.all([
@@ -329,10 +332,18 @@ export const getReorderSuggestions = async (options: {
         })
         .filter((line) => line.suggestedQuantity > 0)
         .sort((a, b) => (a.daysOfCover ?? Infinity) - (b.daysOfCover ?? Infinity) ||
-            b.soldQuantity - a.soldQuantity)
-        .slice(0, options.limit ?? 50);
+            b.soldQuantity - a.soldQuantity);
 
-    return { windowDays, coverDays, items };
+    return { windowDays, coverDays, items, products, batches };
+};
+
+export const getReorderSuggestions = async (options: {
+    windowDays?: number;
+    coverDays?: number;
+    limit?: number;
+} = {}): Promise<ReorderReport> => {
+    const { windowDays, coverDays, items } = await loadReorderLines(options);
+    return { windowDays, coverDays, items: items.slice(0, options.limit ?? 50) };
 };
 
 /* -------------------------------------------------------------------------- */

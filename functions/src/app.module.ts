@@ -25,6 +25,7 @@ import { InvoiceRagModule } from './modules/invoice-rag/invoice-rag.module';
 import { AssistantModule } from './modules/assistant/assistant.module';
 import { PosHealthModule } from './modules/pos-health/pos-health.module';
 import { PayrollModule } from './modules/payroll/payroll.module';
+import { PurchaseOrdersModule } from './modules/purchase-orders/purchase-orders.module';
 
 @Module({
     imports: [
@@ -52,6 +53,7 @@ import { PayrollModule } from './modules/payroll/payroll.module';
         AssistantModule,
         PosHealthModule,
         PayrollModule,
+        PurchaseOrdersModule,
     ],
     controllers: [HealthController],
     // Guards (AppCheckGuard → AuthGuard → PermissionsGuard), filtro e interceptor compartidos con

@@ -8,6 +8,10 @@ import { ReportDefinition } from '../report-definition';
 import { getMaxReportSpanDays } from '../../../utils/report-range';
 import { resolveReportPeriod } from '../period';
 import { ymdToDisplay } from './shared';
+import { hasPermission } from '../../../constants/permissions';
+import * as ordersRepo from '../../../repositories/purchase-orders.repository';
+import { badRequest, forbidden, notFound } from '../../../utils/errors';
+import { formatLocalDateTime } from '../../../utils/timezone';
 
 export const facturas: ReportDefinition = {
     key: 'facturas',
@@ -130,8 +134,69 @@ export const cuentasPorPagar: ReportDefinition = {
     },
 };
 
+const ORDER_STATUS_LABELS = { draft: 'Borrador', sent: 'Enviado', cancelled: 'Cancelado' };
+
+/**
+ * Pedido a proveedor (SPEC 75): reproduce el pedido guardado, renglón por
+ * renglón y en piezas; no recalcula la sugerencia ni el costo.
+ */
+export const pedidoProveedor: ReportDefinition = {
+    key: 'pedido-proveedor',
+    title: 'Pedido a proveedor',
+    columns: [
+        { key: 'sku', header: 'SKU', type: 'text' },
+        { key: 'product', header: 'Producto', type: 'text' },
+        { key: 'quantity', header: 'Piezas', type: 'int', total: true },
+        { key: 'unitCost', header: 'Costo unitario estimado', type: 'money' },
+        { key: 'total', header: 'Importe estimado', type: 'money', total: true },
+    ],
+    authorize: ({ roleSlug, permissions }) => {
+        if (!hasPermission(permissions ?? [], 'inventory', 'read', roleSlug)) {
+            throw forbidden('No tienes permiso para los pedidos a proveedor');
+        }
+    },
+    load: async ({ query }) => {
+        if (!query.orderId) {
+            throw badRequest('Falta orderId');
+        }
+        const order = await ordersRepo.getPurchaseOrderById(query.orderId);
+        if (!order) {
+            throw notFound('Pedido');
+        }
+        const notes = [
+            `Estado: ${ORDER_STATUS_LABELS[order.status]}. ` +
+                `Creado el ${formatLocalDateTime(order.createdAt.toDate())}.`,
+            'Cantidades en piezas. Costos estimados con el último costo capturado.',
+        ];
+        if (order.itemsWithoutCost) {
+            notes.push(`${order.itemsWithoutCost} producto(s) sin costo estimado.`);
+        }
+        if (order.notes) {
+            notes.push(`Notas: ${order.notes}`);
+        }
+        if (order.status === 'cancelled') {
+            notes.unshift(`CANCELADO: ${order.cancelReason ?? ''}`);
+        }
+        return {
+            subtitle: `${order.folio} · ${order.supplierName}`,
+            slug: order.folio,
+            rows: order.items.map((item) => ({
+                sku: item.sku,
+                product: item.productName,
+                quantity: item.quantity,
+                unitCost: item.estimatedUnitCost,
+                total: item.estimatedUnitCost === null
+                    ? null
+                    : fromCents(toCents(item.estimatedUnitCost) * item.quantity),
+            })),
+            notes,
+        };
+    },
+};
+
 export const purchasingDefinitions: ReportDefinition[] = [
     facturas,
     comprasProveedor,
     cuentasPorPagar,
+    pedidoProveedor,
 ];

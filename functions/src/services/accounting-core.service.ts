@@ -38,6 +38,8 @@ export const updateSettings = async (
     input: {
         startDate?: string | null;
         openingBalances?: Partial<OpeningBalances>;
+        cardFees?: { rate: number; fixedFee: number; ivaOnFee: boolean; effectiveFrom: string };
+        ownerName?: string | null;
     },
     userId: string,
     roleSlug: string,
@@ -55,12 +57,24 @@ export const updateSettings = async (
         }
     }
 
+    // Una tasa no puede empezar en lo ya cerrado: cambiaría su resultado (SPEC 74).
+    const closedYmd = current.closedThrough?.toDate().toISOString().slice(0, 10) ?? null;
+    if (input.cardFees && closedYmd && input.cardFees.effectiveFrom <= closedYmd) {
+        throw badRequest(
+            `La comisión no puede aplicar desde un periodo cerrado (cerrado hasta el ${closedYmd})`,
+        );
+    }
+
     const settings = await accountingRepo.saveSettings(
         {
             ...(input.startDate !== undefined
                 ? { startDate: input.startDate ? new Date(input.startDate) : null }
                 : {}),
             ...(input.openingBalances ? { openingBalances: input.openingBalances } : {}),
+            ...(input.cardFees
+                ? { cardFees: { ...input.cardFees, closedThroughAtSave: closedYmd } }
+                : {}),
+            ...(input.ownerName !== undefined ? { ownerName: input.ownerName } : {}),
         },
         userId,
     );
@@ -70,7 +84,11 @@ export const updateSettings = async (
         entity: 'accountingSettings',
         entityId: 'default',
         summary: 'Configuración contable actualizada' +
-            (input.startDate !== undefined ? ` (arranque: ${input.startDate ?? 'sin fecha'})` : ''),
+            (input.startDate !== undefined
+                ? ` (arranque: ${input.startDate ?? 'sin fecha'})`
+                : '') +
+            (input.cardFees ? ` (comisión tarjeta: ${input.cardFees.rate} % desde ` +
+                `${input.cardFees.effectiveFrom})` : ''),
         userId,
         roleSlug,
         metadata: { ...input },
@@ -125,8 +143,10 @@ export const closePeriod = async (
  */
 export const assertPeriodOpen = async (occurredAt: Date, concept: string): Promise<void> => {
     const { closedThrough } = await accountingRepo.getSettings();
-    if (closedThrough && occurredAt <= closedThrough.toDate()) {
-        const fecha = closedThrough.toDate().toISOString().slice(0, 10);
+    const fecha = closedThrough?.toDate().toISOString().slice(0, 10);
+    // Cerrado hasta el **final** de ese día: una fecha de calendario se guarda a
+    // mediodía UTC y compararla contra la medianoche la dejaría pasar.
+    if (fecha && occurredAt.getTime() < Date.parse(`${fecha}T00:00:00.000Z`) + MS_PER_DAY) {
         throw badRequest(
             `${concept}: el periodo está cerrado hasta el ${fecha}. ` +
             'Reabre el periodo o usa una fecha posterior.',

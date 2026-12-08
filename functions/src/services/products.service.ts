@@ -689,6 +689,7 @@ const AUDITED_PRODUCT_FIELDS: Array<keyof Product> = [
     'boxQuantity',
     'boxPrice',
     'boxBarcode',
+    'preferredSupplierId',
 ];
 
 /**
@@ -1043,6 +1044,8 @@ export const updateProduct = async (
         boxQuantity: number | null;
         boxPrice: number | null;
         boxBarcode: string | null;
+        /** Proveedor por omisión del pedido sugerido (SPEC 75); `null` lo quita. */
+        preferredSupplierId: string | null;
     }>,
     actor?: AuditActor,
     options: {
@@ -1072,6 +1075,13 @@ export const updateProduct = async (
         }
     }
 
+    if (input.preferredSupplierId) {
+        const supplier = await suppliersRepo.getSupplierById(input.preferredSupplierId);
+        if (!supplier || !supplier.isActive) {
+            throw notFound('Proveedor');
+        }
+    }
+
     const name = input.name?.trim();
     const sku = input.sku?.trim();
     const barcode = input.barcode?.trim();
@@ -1096,6 +1106,7 @@ export const updateProduct = async (
         boxQuantity: input.boxQuantity,
         boxPrice: input.boxPrice,
         boxBarcode: input.boxBarcode === null ? null : input.boxBarcode?.trim(),
+        preferredSupplierId: input.preferredSupplierId,
     }, { baseUpdatedAt: options.baseUpdatedAt });
     const { product: updated, conflict: catalogConflict } = result;
 

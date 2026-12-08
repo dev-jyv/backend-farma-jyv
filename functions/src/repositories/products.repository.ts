@@ -197,13 +197,16 @@ export const assertUniqueOutsideTransaction = (data: UniqueData): Promise<void> 
  * caja y el grupo COFEPRIS (desclasificar, SPEC 64). Se borran en vez de guardar
  * `null` porque el resto del sistema lee la ausencia como "sin caja" / "sin grupo".
  */
-const NULLABLE_FIELDS = ['boxQuantity', 'boxPrice', 'boxBarcode', 'controlledGroup'] as const;
+const NULLABLE_FIELDS = [
+    'boxQuantity', 'boxPrice', 'boxBarcode', 'controlledGroup', 'preferredSupplierId',
+] as const;
 
 type NullablePatch = {
     boxQuantity?: number | null;
     boxPrice?: number | null;
     boxBarcode?: string | null;
     controlledGroup?: Product['controlledGroup'] | null;
+    preferredSupplierId?: string | null;
 };
 
 export type ProductPatch = Partial<Omit<

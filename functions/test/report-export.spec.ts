@@ -262,6 +262,22 @@ describe('assertCanExportReport (SPEC 45)', () => {
             .toThrow('No tienes permiso para este reporte');
     });
 
+    it('inventory:write (gerente) abre solo el pedido a proveedor (SPEC 75)', () => {
+        const gerente = {
+            roleSlug: 'manager',
+            permissions: [{ area: 'inventory' as const, level: 'write' as const }],
+        };
+        const cajero = {
+            roleSlug: 'cashier',
+            permissions: [{ area: 'inventory' as const, level: 'read' as const }],
+        };
+        expect(codigo('pedido-proveedor', {}, cajero)).toBe(403);
+        expect(codigo('pedido-proveedor', {}, gerente)).toBe('pasa');
+        for (const report of REPORT_KEYS.filter((k) => k !== 'pedido-proveedor')) {
+            expect(codigo(report, { scope: 'pharmacy' }, gerente)).toBe(403);
+        }
+    });
+
     it('sin dashboard ni reportDownloads no abre nada (llamador sin guard)', () => {
         expect(codigo('facturas', {}, { roleSlug: 'manager', permissions: [] })).toBe(403);
         expect(codigo('facturas', {}, { roleSlug: 'manager' })).toBe(403);

@@ -24,6 +24,7 @@ import {
     isSaleServiceItem,
 } from '../types';
 import { badRequest, notFound } from '../utils/errors';
+import { CardFeesSummary, cardFeeWarnings, tallyCardFees } from '../utils/card-fees';
 import { buildListMeta, ListMeta, paginate, parsePagination } from '../utils/pagination';
 import { fromCents, toCents } from '../utils/taxes';
 import { recordAudit } from './audit.service';
@@ -142,6 +143,11 @@ export interface IncomeStatement {
         commissions: number;
         /** Depreciación en línea recta del activo fijo, prorrateada al periodo. */
         depreciation: number;
+        /**
+         * Comisión de la terminal por cobros con tarjeta (SPEC 74). `base` entra a
+         * `total`; `iva` es el IVA de la comisión, aparte. `estimated` + `actual` = `base`.
+         */
+        cardFees: CardFeesSummary;
         byCategory: ExpenseLine[];
         expensesTotal: number;
         total: number;
@@ -422,7 +428,7 @@ const buildStatement = async (
     /** Lecturas de la misma ventana que el llamador ya hizo; evita repetirlas. */
     loaded?: { sales: Sale[]; returns: SaleReturn[]; movements: CashMovement[] },
 ): Promise<Omit<IncomeStatement, 'previous'>> => {
-    const [sales, returns, movements, invoices, assets, accrued] = await Promise.all([
+    const [sales, returns, movements, invoices, assets, accrued, settings] = await Promise.all([
         loaded ? loaded.sales : salesRepo.listSales({ from, to }).then((result) => result.items),
         loaded ? loaded.returns : returnsRepo.listSaleReturns({ from, to }),
         loaded ? loaded.movements : cashMovementsRepo.listForPeriod({ from, to }),
@@ -435,7 +441,10 @@ const buildStatement = async (
         accountingRepo.listFixedAssets({ includeDisposed: true }),
         // Gastos causados en el periodo aunque no se hayan pagado.
         accruedRepo.listAccrued({ from: new Date(from), to: new Date(to) }),
+        accountingRepo.getSettings(),
     ]);
+    const cardFees = tallyCardFees(sales, settings.cardFees?.history ?? []);
+    const cardFeesCents = toCents(cardFees.summary.base);
 
     const depreciationCents = assets.reduce(
         (total, asset) => total + depreciationInRangeCents(asset, new Date(from), new Date(to)),
@@ -509,7 +518,8 @@ const buildStatement = async (
 
     const expenses = groupAccruedExpenses(accrued);
     const externalSpending = summarizeExternalSpending(movements);
-    const operatingExpensesCents = expenses.totalCents + commissionCents + depreciationCents;
+    const operatingExpensesCents = expenses.totalCents + commissionCents + depreciationCents +
+        cardFeesCents;
     const operatingIncomeCents = grossProfitCents - operatingExpensesCents;
 
     const reliability: Omit<IncomeStatementReliability, 'warnings'> = {
@@ -541,6 +551,7 @@ const buildStatement = async (
         operatingExpenses: {
             commissions: fromCents(commissionCents),
             depreciation: fromCents(depreciationCents),
+            cardFees: cardFees.summary,
             byCategory: expenses.lines,
             expensesTotal: fromCents(expenses.totalCents),
             total: fromCents(operatingExpensesCents),
@@ -554,7 +565,13 @@ const buildStatement = async (
             ivaCreditable: fromCents(ivaCreditableCents),
             ivaPayable: fromCents(ivaCents - ivaCreditableCents),
         },
-        reliability: { ...reliability, warnings: buildWarnings(reliability, externalSpending) },
+        reliability: {
+            ...reliability,
+            warnings: [
+                ...cardFeeWarnings(cardFees),
+                ...buildWarnings(reliability, externalSpending),
+            ],
+        },
     };
 };
 
@@ -861,6 +878,20 @@ export const getBalanceSheet = async (filters: { asOf?: string } = {}): Promise<
     }
 
     for (const movement of movements) {
+        // El retiro (o su reverso) ligado a un abono a proveedor (SPEC 72) es el
+        // mismo efectivo que el abono, que ya se resta abajo: contarlo aquí
+        // también lo sacaría dos veces del cajón.
+        if (movement.supplierPaymentId) {
+            continue;
+        }
+        // Retiros de la regularización del cajón (SPEC 73) que representan abonos
+        // y gastos sin turno: esos ya restaron efectivo arriba y abajo.
+        if (
+            movement.regularizationPart === 'supplierPayments' ||
+            movement.regularizationPart === 'expenses'
+        ) {
+            continue;
+        }
         const amount = toCents(movement.amount);
         const byCash = (movement.paymentMethod ?? 'cash') === 'cash';
         if (movement.type === 'deposit') {

@@ -569,6 +569,9 @@ describe('sales.service - createSale (Mercado Pago Point)', () => {
             amount: '50.00',
             terminalId: 'TERM-1',
             externalReference: 'ref-1',
+            // Sin comisión real (el mock no la da): se estima con la tasa (SPEC 74).
+            fee: null,
+            netReceived: null,
         });
         expect(sale.amountReceived).toBeNull();
         expect(sale.change).toBeNull();

@@ -38,6 +38,8 @@ export interface ExportQuery {
     days?: number;
     /** Pago de nómina del recibo (`recibo-nomina`, SPEC 70). */
     paymentId?: string;
+    /** Pedido a proveedor (`pedido-proveedor`, SPEC 75). */
+    orderId?: string;
 }
 
 export interface ExportContext {

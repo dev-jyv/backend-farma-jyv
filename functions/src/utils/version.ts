@@ -31,3 +31,13 @@ export const isVersionBelow = (
     }
     return false;
 };
+
+/**
+ * `true` solo si `version` se lee y es mayor o igual que `minimum`. Una versión
+ * ilegible o ausente cuenta como vieja (SPEC 72: un POS que no se identifica no
+ * debe recibir rechazos que traben su cola).
+ */
+export const isVersionAtLeast = (
+    version: string | null | undefined,
+    minimum: string,
+): boolean => parse(version) !== null && !isVersionBelow(version, minimum);

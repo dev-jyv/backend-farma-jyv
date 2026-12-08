@@ -16,6 +16,8 @@ import {
     createAccruedExpenseSchema,
     payAccruedExpenseSchema,
     balanceSheetQuerySchema,
+    cashRegularizationPreviewQuerySchema,
+    cashRegularizationSchema,
     bankMovementsQuerySchema,
     createBankAccountSchema,
     createBankMovementSchema,
@@ -45,6 +47,7 @@ import * as accountingService from '../../services/accounting.service';
 import * as accountingCore from '../../services/accounting-core.service';
 import * as accountingExport from '../../services/accounting-export.service';
 import * as bankService from '../../services/bank.service';
+import * as cashRegularization from '../../services/cash-regularization.service';
 import * as recurringService from '../../services/recurring-expenses.service';
 import { AuthUser } from '../../types';
 import { CurrentUser } from '../identity/decorators/current-user.decorator';
@@ -64,6 +67,8 @@ type CreateEquityMovementInput = z.infer<typeof createEquityMovementSchema>;
 type EquityQuery = z.infer<typeof equityQuerySchema>;
 type UpdateSettingsInput = z.infer<typeof updateAccountingSettingsSchema>;
 type ClosePeriodInput = z.infer<typeof closePeriodSchema>;
+type CashRegularizationPreviewQuery = z.infer<typeof cashRegularizationPreviewQuerySchema>;
+type CashRegularizationInput = z.infer<typeof cashRegularizationSchema>;
 type CreateBankAccountInput = z.infer<typeof createBankAccountSchema>;
 type UpdateBankAccountInput = z.infer<typeof updateBankAccountSchema>;
 type CreateBankMovementInput = z.infer<typeof createBankMovementSchema>;
@@ -520,6 +525,33 @@ export class AccountingController {
             user.uid,
             user.role.slug,
         );
+        return { data };
+    }
+
+    /** Vista previa del asistente «Regularizar efectivo» (SPEC 73). */
+    @Get('cash-regularization/preview')
+    @RequirePermission('accounting', 'write')
+    async previewCashRegularization(
+        @Query(new ZodValidationPipe(cashRegularizationPreviewQuerySchema))
+            query: CashRegularizationPreviewQuery,
+    ) {
+        const data = await cashRegularization.previewCashRegularization(query);
+        return { data };
+    }
+
+    /** Regularización del cajón (SPEC 73): solo admin; responde los movimientos creados. */
+    @Post('cash-regularization')
+    @HttpCode(201)
+    @RequirePermission('accounting', 'write')
+    async regularizeCash(
+        @Body(new ZodValidationPipe(cashRegularizationSchema)) body: CashRegularizationInput,
+        @CurrentUser() user: AuthUser,
+    ) {
+        const data = await cashRegularization.regularizeCash(body, {
+            userId: user.uid,
+            roleSlug: user.role.slug,
+            label: user.displayName || user.email,
+        });
         return { data };
     }
 

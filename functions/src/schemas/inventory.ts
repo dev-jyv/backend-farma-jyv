@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { cursorField, isoDate, money, paginationFields, positiveMoney, qty } from './common';
 import { createProductSchema } from './catalog';
 import { idempotencyKeySchema } from './sales';
+import { posDeviceIdSchema } from './pos-health';
 import { APP_TIME_ZONE, getZonedYmd } from '../utils/timezone';
 
 /** Hoy en la farmacia: después de las 18:00 de México el día UTC ya es mañana. */
@@ -166,6 +167,19 @@ export const createInvoiceSchema = z.object({
             'La ruta del comprobante no es válida',
         )
         .optional(),
+    /**
+     * Factura que nace pagada por su total (SPEC 72), en la misma transacción
+     * que el alta. Con `cashSessionId` el efectivo sale del turno.
+     */
+    payment: z.object({
+        paymentMethod: z.enum(['cash', 'transfer', 'card']),
+        cashSessionId: z.string().trim().min(1).optional(),
+        reference: z.string().trim().max(120).optional(),
+        bankAccountId: z.string().min(1).optional(),
+    }).refine(
+        (data) => !data.cashSessionId || data.paymentMethod === 'cash',
+        { message: 'Solo un pago en efectivo sale del cajón', path: ['cashSessionId'] },
+    ).optional(),
 }).refine(
     (data) => data.dueDate === undefined || data.dueDate >= data.invoiceDate,
     { message: 'El vencimiento no puede ser anterior a la factura', path: ['dueDate'] },
@@ -248,4 +262,42 @@ export const createSupplierPaymentSchema = z.object({
     bankAccountId: z.string().min(1).optional(),
     /** Llave por captura; el header `Idempotency-Key` es la alternativa. */
     idempotencyKey: idempotencyKeySchema.optional(),
+    /** Turno del que sale el efectivo (SPEC 72); solo con `cash`. */
+    cashSessionId: z.string().trim().min(1).optional(),
+    /**
+     * Viene de la cola del POS (SPEC 72): si ya excede el saldo, se guarda como
+     * no conciliado en vez de rechazarse, porque el dinero ya salió.
+     */
+    offline: z.boolean().optional(),
+    /** Caja que lo capturó: la llave pasa a ser `<deviceId>:<llave>` (como SPEC 54). */
+    deviceId: posDeviceIdSchema.optional(),
+}).refine(
+    (data) => !data.cashSessionId || data.paymentMethod === 'cash',
+    { message: 'Solo un pago en efectivo sale del cajón', path: ['cashSessionId'] },
+);
+
+/**
+ * Regularización en lote (SPEC 72): un abono por el saldo de cada factura, con
+ * su fecha de factura y su propia llave, sin turno.
+ */
+export const bulkSupplierPaymentsSchema = z.object({
+    paymentMethod: z.enum(['cash', 'transfer', 'card']),
+    bankAccountId: z.string().min(1).optional(),
+    items: z.array(z.object({
+        invoiceId: z.string().min(1),
+        idempotencyKey: idempotencyKeySchema,
+    })).min(1).max(200),
 });
+
+/** Resolución de un abono no conciliado (SPEC 72). */
+export const resolveSupplierPaymentSchema = z.discriminatedUnion('action', [
+    z.object({
+        action: z.literal('apply'),
+        invoiceId: z.string().min(1),
+        reason: z.string().trim().min(5, 'El motivo debe tener al menos 5 caracteres').max(300),
+    }),
+    z.object({
+        action: z.literal('discard'),
+        reason: z.string().trim().min(5, 'El motivo debe tener al menos 5 caracteres').max(300),
+    }),
+]);

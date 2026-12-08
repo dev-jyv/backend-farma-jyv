@@ -32,6 +32,9 @@ export class ReportPdfDownloadController {
     @RequireAnyPermission(
         { area: 'dashboard', level: 'read' },
         { area: 'reportDownloads', level: 'read' },
+        // Pedido a proveedor (SPEC 75): admin y gerente (el cajero solo tiene
+        // `inventory:read`); `assertCanExportReport` limita esta área a ese reporte.
+        { area: 'inventory', level: 'write' },
     )
     async download(
         @Param('report', new ZodValidationPipe(reportKeySchema)) report: string,

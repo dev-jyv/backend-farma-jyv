@@ -1,4 +1,9 @@
-import { EXPENSE_CATEGORIES_REQUIRING_DESCRIPTION } from '../constants/expenses';
+import {
+    EXPENSE_CATEGORIES_REQUIRING_DESCRIPTION,
+    SUPPLIER_EXPENSE_BLOCKED_FROM_VERSION,
+    SUPPLIER_EXPENSE_BLOCKED_MESSAGE,
+} from '../constants/expenses';
+import { isVersionAtLeast } from '../utils/version';
 import {
     CashAdjustmentStatus,
     CashBranch,
@@ -9,6 +14,8 @@ import {
     CashReturnTotals,
     CashSession,
     CashSessionSummary,
+    CashWithdrawalDestination,
+    CashDepositSource,
     ExpenseCategory,
     PaymentMethod,
     SaleReturn,
@@ -26,6 +33,10 @@ import { ReceiptWidth } from './receipts.service';
 import { Timestamp } from 'firebase-admin/firestore';
 import { db, now } from '../utils/firestore';
 import { recordAudit } from './audit.service';
+import {
+    commitDestinedMovement,
+    resolveDestination,
+} from './cash-destinations.service';
 import { ListMeta, buildListMeta, parsePagination } from '../utils/pagination';
 import * as usersRepo from '../repositories/users.repository';
 
@@ -127,6 +138,14 @@ const buildSummary = (
         withdrawals: emptyMovement(),
         expenses: emptyMovement(),
     };
+    // Desglose de retiros por pago a proveedor (SPEC 72), neto de cancelaciones.
+    let supplierPaymentsTotal = 0;
+    // Retiros por destino (SPEC 73); el reverso de una cancelación lleva el
+    // destino del original y lo resta.
+    const byDestination: Record<CashWithdrawalDestination, number> = {
+        owner: 0, bank: 0, other: 0,
+    };
+    let sawDestination = false;
 
     for (const movement of movements) {
         const signed = movement.type === 'deposit' ? movement.amount : -movement.amount;
@@ -135,6 +154,13 @@ const buildSummary = (
             sawServices = true;
         } else {
             cashInDrawerNet += signed;
+        }
+        if (movement.supplierPaymentId) {
+            supplierPaymentsTotal -= signed;
+        }
+        if (movement.destination && byDestination[movement.destination] !== undefined) {
+            byDestination[movement.destination] -= signed;
+            sawDestination = true;
         }
         if (movement.type === 'deposit') {
             movementTotals.deposits.count += 1;
@@ -186,6 +212,16 @@ const buildSummary = (
             grandTotal: round(grandTotal - returnTotals.total),
             cashInDrawer,
             unreconciledCash,
+            supplierPayments: round(supplierPaymentsTotal),
+            ...(sawDestination
+                ? {
+                    withdrawalsByDestination: {
+                        owner: round(byDestination.owner),
+                        bank: round(byDestination.bank),
+                        other: round(byDestination.other),
+                    },
+                }
+                : {}),
             // El bloque solo existe si el turno vio servicios: un corte de un turno
             // sin ellos queda **byte a byte** como el de antes.
             ...(sawServices
@@ -317,32 +353,41 @@ export const openSession = async (
     openingAmount: number,
     opening: OpeningCountInput & { roleSlug?: string | null } = {},
 ): Promise<CashSession> => {
-    const counted = opening.openingCounted;
-    const hasCount = typeof counted === 'number';
-    const inherited = hasCount && typeof opening.inheritedFloat === 'number'
-        ? opening.inheritedFloat
+    const note = typeof opening.openingCounted === 'number'
+        ? opening.openingNote?.trim() || undefined
         : undefined;
-    const openingDifference = inherited !== undefined
-        ? round2(counted! - inherited)
-        : undefined;
-    const note = hasCount ? opening.openingNote?.trim() || undefined : undefined;
     const reportedOpenedAt = resolveReportedOpenedAt(opening.openedAt);
+    let counted: number | undefined;
+    let inherited: number | undefined;
+    let openingDifference: number | undefined;
 
-    const created = await cashSessionsRepo.createCashSessionIfNoneOpen({
-        openedBy: userId,
-        // Para medir el tope de descuento de sus ventas subidas por otro (SPEC 54).
-        ...(opening.roleSlug ? { openedByRoleSlug: opening.roleSlug } : {}),
-        openingAmount: hasCount ? counted! : openingAmount,
-        ...(hasCount ? { openingCounted: counted } : {}),
-        ...(inherited !== undefined ? { inheritedFloat: inherited, openingDifference } : {}),
-        ...(note ? { openingNote: note } : {}),
-        ...(reportedOpenedAt ? { reportedOpenedAt } : {}),
-        expectedCashAmount: null,
-        countedCashAmount: null,
-        cashDifference: null,
-        summary: null,
-        closedBy: null,
-        closedAt: null,
+    const created = await cashSessionsRepo.createCashSessionIfNoneOpen((regularization) => {
+        counted = opening.openingCounted;
+        const hasCount = typeof counted === 'number';
+        // Regularización sin turno abierto (SPEC 73): el heredado que muestra la
+        // caja es su cierre local, anterior a ella. Lo heredado pasa a ser el
+        // conteo regularizado; lo que cuenta el cajero sigue siendo su fondo.
+        inherited = hasCount
+            ? regularization?.countedCash ?? opening.inheritedFloat
+            : undefined;
+        openingDifference = inherited !== undefined ? round2(counted! - inherited) : undefined;
+        return {
+            openedBy: userId,
+            // Para medir el tope de descuento de sus ventas subidas por otro (SPEC 54).
+            ...(opening.roleSlug ? { openedByRoleSlug: opening.roleSlug } : {}),
+            // Sin arqueo (POS anterior) el fondo es el conteo regularizado.
+            openingAmount: hasCount ? counted! : regularization?.countedCash ?? openingAmount,
+            ...(hasCount ? { openingCounted: counted } : {}),
+            ...(inherited !== undefined ? { inheritedFloat: inherited, openingDifference } : {}),
+            ...(note ? { openingNote: note } : {}),
+            ...(reportedOpenedAt ? { reportedOpenedAt } : {}),
+            expectedCashAmount: null,
+            countedCashAmount: null,
+            cashDifference: null,
+            summary: null,
+            closedBy: null,
+            closedAt: null,
+        };
     });
     const { previousSessionId, ...session } = created;
 
@@ -413,6 +458,30 @@ export const getSessionSummary = async (
     }
 
     return { session, summary, expectedCashAmount, expectedServicesCashAmount };
+};
+
+/**
+ * Efectivo esperado del cajón (farmacia + servicios) de un turno a una fecha de
+ * corte (SPEC 73): solo cuenta ventas, movimientos y devoluciones hasta el corte.
+ */
+export const expectedDrawerAt = async (
+    session: CashSession,
+    cutoff: Date,
+): Promise<number> => {
+    const ms = cutoff.getTime();
+    const [sales, movements, returns] = await Promise.all([
+        cashSessionsRepo.listSalesForSession(session.id),
+        cashMovementsRepo.listMovementsForSession(session.id),
+        returnsRepo.listReturnsForSession(session.id),
+    ]);
+    const { expectedCashAmount, expectedServicesCashAmount } = buildSummary(
+        sessionFloat(session),
+        sales.filter((sale) => sale.businessAt.toMillis() <= ms),
+        movements.filter((movement) => cashMovementsRepo.effectiveDate(movement).getTime() <= ms),
+        returns.filter((saleReturn) => saleReturn.createdAt.toMillis() <= ms),
+        0,
+    );
+    return round2(expectedCashAmount + expectedServicesCashAmount);
 };
 
 const X_READING_COUNTER_ID = 'cashReadings';
@@ -680,8 +749,22 @@ export const addMovement = async (
         category?: ExpenseCategory;
         description?: string;
         createdByLabel?: string;
+        /** Versión del POS (SPEC 72); ausente = POS anterior. */
+        appVersion?: string;
+        /** Destino del retiro y origen del depósito (SPEC 73). */
+        destination?: CashWithdrawalDestination;
+        bankAccountId?: string;
+        source?: CashDepositSource;
     },
 ): Promise<CashMovement> => {
+    // SPEC 72: el pago a proveedor liquida la factura desde «Pagar a proveedor».
+    // Un POS anterior lo sigue mandando desde su cola: se acepta para revisión.
+    const supplierExpense = input.type === 'expense' && input.category === 'supplier';
+    const legacySupplierExpense = supplierExpense &&
+        !isVersionAtLeast(input.appVersion, SUPPLIER_EXPENSE_BLOCKED_FROM_VERSION);
+    if (supplierExpense && !legacySupplierExpense) {
+        throw badRequest(SUPPLIER_EXPENSE_BLOCKED_MESSAGE);
+    }
     const session = await cashSessionsRepo.getCashSessionById(id);
     if (!session) {
         throw notFound('Turno de caja');
@@ -696,7 +779,22 @@ export const addMovement = async (
     if (!input.reason.trim()) {
         throw badRequest('El motivo es requerido');
     }
-    return cashMovementsRepo.createMovement({
+    if (input.type !== 'expense') {
+        return commitDestinedMovement({
+            cashSessionId: id,
+            type: input.type,
+            amount: input.amount,
+            reason: input.reason,
+            resolved: resolveDestination(input, roleSlug),
+            createdBy: userId,
+            createdByLabel: input.createdByLabel?.trim() || undefined,
+            roleSlug,
+            // La cola del POS puede subir un retiro a una cuenta que se
+            // desactivó después: el dinero ya salió (SPEC 73).
+            allowInactiveBank: true,
+        });
+    }
+    const movement = await cashMovementsRepo.createMovement({
         cashSessionId: id,
         type: input.type,
         amount: input.amount,
@@ -705,7 +803,25 @@ export const addMovement = async (
         description: input.description?.trim() || undefined,
         createdBy: userId,
         createdByLabel: input.createdByLabel?.trim() || undefined,
+        ...(legacySupplierExpense ? { review: true } : {}),
     });
+    if (legacySupplierExpense) {
+        await recordAudit({
+            action: 'cash.supplier_expense_legacy',
+            entity: 'cashMovement',
+            entityId: movement.id,
+            summary: `Gasto a proveedor de ${input.amount.toFixed(2)} desde un POS anterior ` +
+                `(${input.appVersion ?? 'sin versión'}): no liquida ninguna factura, revisar`,
+            userId,
+            roleSlug,
+            metadata: {
+                cashSessionId: id,
+                amount: input.amount,
+                appVersion: input.appVersion ?? null,
+            },
+        });
+    }
+    return movement;
 };
 
 /**
@@ -756,6 +872,10 @@ export const updateExpense = async (
     if (patch.reason !== undefined && !patch.reason.trim()) {
         throw badRequest('El motivo es requerido');
     }
+    // SPEC 72: convertir un gasto en pago a proveedor saltaría «Pagar a proveedor».
+    if (patch.category === 'supplier' && movement.category !== 'supplier') {
+        throw badRequest(SUPPLIER_EXPENSE_BLOCKED_MESSAGE);
+    }
 
     // La descripción obligatoria se valida contra la categoría **resultante**,
     // no contra la que traía: cambiar a "Insumos" sin describir dejaría un gasto
@@ -800,8 +920,18 @@ export const addCashBoxMovement = async (
         cashSessionId?: string;
         /** Rama de la que sale o a la que entra (SPEC 70); ausente = farmacia. */
         branch?: CashBranch;
+        description?: string;
+        appVersion?: string;
+        occurredAt?: string;
+        /** Destino del retiro y origen del depósito (SPEC 73). */
+        destination?: CashWithdrawalDestination;
+        bankAccountId?: string;
+        source?: CashDepositSource;
+        createdByLabel?: string;
     },
 ): Promise<CashMovement> => {
+    // Antes del turno: un destino inválido no debe costar lecturas.
+    const resolved = resolveDestination(input, roleSlug);
     let cashSessionId: string | null = null;
     if (input.cashSessionId) {
         const session = await cashSessionsRepo.getCashSessionById(input.cashSessionId);
@@ -814,13 +944,19 @@ export const addCashBoxMovement = async (
         cashSessionId = session.id;
     }
 
-    const movement = await cashMovementsRepo.createMovement({
+    const movement = await commitDestinedMovement({
         cashSessionId,
         type: input.type,
         amount: input.amount,
-        reason: input.reason.trim(),
+        reason: input.reason,
+        resolved,
         createdBy: userId,
+        createdByLabel: input.createdByLabel,
+        occurredAt: input.occurredAt ? new Date(input.occurredAt) : undefined,
         branch: input.branch,
+        roleSlug,
+        // Solo el POS manda versión: su cola puede llegar tarde (SPEC 73).
+        allowInactiveBank: Boolean(input.appVersion),
     });
 
     await recordAudit({
@@ -837,6 +973,8 @@ export const addCashBoxMovement = async (
             amount: input.amount,
             cashSessionId,
             branch: input.branch ?? 'pharmacy',
+            destination: movement.destination ?? null,
+            source: movement.source ?? null,
         },
     });
 
@@ -913,6 +1051,7 @@ export const listAllMovements = async (filters: {
     type?: CashMovement['type'];
     category?: ExpenseCategory;
     cashSessionId?: string;
+    destination?: CashWithdrawalDestination;
     page?: number;
     limit?: number;
 }): Promise<{ items: CashMovement[]; meta: ListMeta }> => {

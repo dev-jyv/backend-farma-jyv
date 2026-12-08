@@ -19,12 +19,25 @@ export const createCashSession = async (
  * creaba dos turnos abiertos y las ventas se repartían entre dos cortes.
  */
 export const createCashSessionIfNoneOpen = async (
-    data: Omit<CashSession, 'id' | 'openedAt'>,
+    build: (pendingRegularization: PendingRegularization | null) =>
+        Omit<CashSession, 'id' | 'openedAt'>,
 ): Promise<CashSession & { previousSessionId?: string | null }> =>
     db().runTransaction(async (transaction) => {
+        // La regularización sin turno (SPEC 73) se lee y se consume aquí: dos
+        // aperturas a la vez no toman las dos el mismo conteo como heredado.
+        const pendingSnapshot = await transaction.get(
+            db().collection('cashRegularizations')
+                .where('pendingForNextSession', '==', true)
+                .limit(1),
+        );
+        const pendingDoc = pendingSnapshot.docs[0];
+        const data = build(pendingDoc
+            ? { id: pendingDoc.id, countedCash: pendingDoc.get('countedCash') as number }
+            : null);
         // Turno anterior (SPEC 63): solo hace falta si el arqueo de apertura no
-        // cuadró. Se lee aquí, antes de cualquier escritura.
-        const markPrevious = typeof data.openingDifference === 'number' &&
+        // cuadró. Se lee aquí, antes de cualquier escritura. Tras una
+        // regularización lo heredado es su conteo: el último corte no responde.
+        const markPrevious = !pendingDoc && typeof data.openingDifference === 'number' &&
             Math.abs(data.openingDifference) >= 0.01;
         const [open, recentlyClosed] = await Promise.all([
             transaction.get(
@@ -43,6 +56,12 @@ export const createCashSessionIfNoneOpen = async (
         const payload = { ...data, openedAt: now() };
         const ref = collection().doc();
         transaction.create(ref, payload);
+        if (pendingDoc) {
+            transaction.update(pendingDoc.ref, {
+                pendingForNextSession: false,
+                nextSessionId: ref.id,
+            });
+        }
 
         const previous = recentlyClosed
             ? pickPreviousSession(recentlyClosed.docs, data.inheritedFloat)
@@ -58,6 +77,12 @@ export const createCashSessionIfNoneOpen = async (
             ...(markPrevious ? { previousSessionId: previous?.id ?? null } : {}),
         };
     });
+
+/** Regularización hecha sin turno abierto que espera al siguiente turno (SPEC 73). */
+export interface PendingRegularization {
+    id: string;
+    countedCash: number;
+}
 
 /** Cierres que se consideran "el turno anterior" al abrir (SPEC 63). */
 const PREVIOUS_SESSION_CANDIDATES = 5;
@@ -249,6 +274,23 @@ export const listCashSessions = async (
     // El recorte va DESPUÉS de los filtros en memoria: paginar antes devolvía
     // páginas de tamaño irregular y un total que no era el del filtro aplicado.
     return paginate(sessions, filters.page, filters.limit);
+};
+
+/** Turnos abiertos de todas las cajas (SPEC 73): una lectura por turno abierto. */
+/** Turnos abiertos; consulta aparte para leerla también dentro de una transacción. */
+export const openSessionsQuery = (): FirebaseFirestore.Query =>
+    collection().where('closedAt', '==', null);
+
+export const listOpenSessions = async (): Promise<CashSession[]> =>
+    (await openSessionsQuery().get()).docs.map(
+        (doc) => ({ id: doc.id, ...doc.data() }) as CashSession,
+    );
+
+/** El último turno cerrado, por `closedAt` (los abiertos ordenan al final). */
+export const getLastClosedSession = async (): Promise<CashSession | null> => {
+    const snapshot = await recentlyClosedQuery().get();
+    const closed = snapshot.docs.find((doc) => doc.data().closedAt);
+    return closed ? ({ id: closed.id, ...closed.data() } as CashSession) : null;
 };
 
 interface ReviewAdjustmentData {

@@ -6,7 +6,7 @@ import {
     Supplier,
     SupplierPayment,
 } from '../types';
-import { badRequest, notFound } from '../utils/errors';
+import { badRequest, forbidden, notFound } from '../utils/errors';
 import { buildListMeta, ListMeta, paginate, parsePagination } from '../utils/pagination';
 import { getFileMetadata, getFileUrl } from '../utils/storage';
 import { calendarDayOf, toCalendarTimestamp } from '../utils/calendar-date';
@@ -15,6 +15,52 @@ import * as invoicesRepo from '../repositories/invoices.repository';
 import * as suppliersRepo from '../repositories/suppliers.repository';
 import { assertPeriodOpen } from './accounting-core.service';
 import { recordAudit } from './audit.service';
+import { assertCanAccessSession } from './cash-sessions.service';
+
+/**
+ * Tope de espera del correo de abono no conciliado: se manda antes de responder
+ * pero no puede colgar la cola del POS. Mismo criterio que SPEC 53.
+ */
+export const SUPPLIER_PAYMENT_ALERT_TIMEOUT_MS = 5_000;
+
+type UnreconciledPaymentAlert = {
+    amount: number;
+    invoiceNumber: string;
+    supplierName: string;
+    balance: number;
+    paymentMethod: string;
+    cashierLabel: string;
+};
+
+const notifyUnreconciledPayment = async (input: UnreconciledPaymentAlert): Promise<void> => {
+    const send = (async () => {
+        const { sendUnreconciledSupplierPaymentAlert } = await import(
+            './supplier-payment-alert-sender.service'
+        );
+        await sendUnreconciledSupplierPaymentAlert(input);
+    })().catch((error: unknown) => {
+        console.error('No se pudo mandar la alerta de abono no conciliado', {
+            invoiceNumber: input.invoiceNumber,
+            error: error instanceof Error ? error.message : String(error),
+        });
+    });
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, SUPPLIER_PAYMENT_ALERT_TIMEOUT_MS);
+    });
+    try {
+        await Promise.race([send, timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
+/** Quién registra el abono; el turno se valida contra él. */
+type PaymentActor = { userId: string; roleSlug: string; userLabel?: string };
+
+const sessionAccessFor = (actor: PaymentActor) =>
+    (session: { openedBy: string }) =>
+        assertCanAccessSession(session, actor.userId, actor.roleSlug);
 
 /** Tolerancia de un centavo, la misma con la que se valida el desglose. */
 const CENT = 0.01;
@@ -222,7 +268,11 @@ export const listInvoiceOptions = async (
     return { items, total: pending.length, truncated: pending.length > max };
 };
 
-export const getInvoice = async (id: string): Promise<InvoiceWithDetails> => {
+/** `fileUrl: false` no firma la URL del archivo (el lote solo necesita el saldo). */
+export const getInvoice = async (
+    id: string,
+    options: { fileUrl?: boolean } = {},
+): Promise<InvoiceWithDetails> => {
     const invoice = await invoicesRepo.getInvoiceById(id);
     if (!invoice) {
         throw notFound('Factura');
@@ -231,10 +281,14 @@ export const getInvoice = async (id: string): Promise<InvoiceWithDetails> => {
     if (!supplier) {
         throw notFound('Proveedor');
     }
-    return enrichInvoice(invoice, supplier, true);
+    return enrichInvoice(invoice, supplier, options.fileUrl ?? true);
 };
 
-export const createInvoice = async (input: {
+export const createInvoice = async (
+    input: Parameters<typeof createInvoiceWithPayment>[0],
+): Promise<InvoiceWithDetails> => (await createInvoiceWithPayment(input)).invoice;
+
+export const createInvoiceWithPayment = async (input: {
     supplierId: string;
     invoiceNumber: string;
     invoiceDate: string;
@@ -244,7 +298,16 @@ export const createInvoice = async (input: {
     hasInvoice: boolean;
     fileUrl?: string;
     userId: string;
-}): Promise<InvoiceWithDetails> => {
+    roleSlug?: string;
+    userLabel?: string;
+    /** Nace pagada por su total (SPEC 72). */
+    payment?: {
+        paymentMethod: ExpensePaymentMethod;
+        cashSessionId?: string;
+        reference?: string;
+        bankAccountId?: string;
+    };
+}): Promise<{ invoice: InvoiceWithDetails; payment: SupplierPayment | null }> => {
     const supplier = await suppliersRepo.getSupplierById(input.supplierId);
     if (!supplier) {
         throw notFound('Proveedor');
@@ -285,8 +348,21 @@ export const createInvoice = async (input: {
             return { storagePath, fileName, mimeType };
         })();
 
+    // Con turno el efectivo sale hoy; sin él, se pagó en su fecha de factura.
+    const paidAt = input.payment && !input.payment.cashSessionId
+        ? toCalendarTimestamp(input.invoiceDate).toDate()
+        : undefined;
+    if (input.payment) {
+        await assertPeriodOpen(paidAt ?? new Date(), 'Abono');
+    }
+    const actor: PaymentActor = {
+        userId: input.userId,
+        roleSlug: input.roleSlug ?? '',
+        userLabel: input.userLabel,
+    };
+
     const invoiceId = invoicesRepo.generateInvoiceId();
-    const invoice = await invoicesRepo.createInvoice(
+    const created = await invoicesRepo.createInvoiceWithPayment(
         invoiceId,
         {
             supplierId: input.supplierId,
@@ -307,10 +383,59 @@ export const createInvoice = async (input: {
             ...archivo,
         },
         input.userId,
+        input.payment
+            ? {
+                amount: input.totalAmount,
+                paymentMethod: input.payment.paymentMethod,
+                ...(paidAt ? { paidAt } : {}),
+                ...(input.payment.reference ? { reference: input.payment.reference } : {}),
+                ...(input.payment.bankAccountId
+                    ? { bankAccountId: input.payment.bankAccountId }
+                    : {}),
+                ...(input.payment.cashSessionId
+                    ? { cashSessionId: input.payment.cashSessionId }
+                    : {}),
+                createdBy: input.userId,
+                ...(input.userLabel ? { createdByLabel: input.userLabel } : {}),
+                assertSessionAccess: sessionAccessFor(actor),
+            }
+            : undefined,
     );
 
-    return enrichInvoice(invoice, supplier, true);
+    const enriched = await enrichInvoice(created.invoice, supplier, true);
+    if (created.payment) {
+        await auditPaymentCreated(created.payment, enriched, supplier, actor, true);
+    }
+    return { invoice: enriched, payment: created.payment };
 };
+
+const auditPaymentCreated = (
+    payment: SupplierPayment,
+    invoice: InvoiceWithDetails,
+    supplier: Supplier,
+    actor: PaymentActor,
+    atCapture: boolean,
+): Promise<void> =>
+    recordAudit({
+        action: 'supplierPayment.created',
+        entity: 'supplierPayment',
+        entityId: payment.id,
+        summary: `Abono de ${payment.amount.toFixed(2)} a la factura ` +
+            `${invoice.invoiceNumber} de ${supplier.name} (${payment.paymentMethod})` +
+            (payment.cashSessionId ? ', del cajón' : '') +
+            (atCapture ? ', al capturarla' : '') +
+            `; saldo ${invoice.balance.toFixed(2)}`,
+        userId: actor.userId,
+        roleSlug: actor.roleSlug,
+        metadata: {
+            invoiceId: invoice.id,
+            amount: payment.amount,
+            paymentMethod: payment.paymentMethod,
+            balance: invoice.balance,
+            cashSessionId: payment.cashSessionId ?? null,
+            atCapture,
+        },
+    });
 
 /**
  * Registra un abono a una factura de proveedor.
@@ -328,15 +453,27 @@ export const registerPayment = async (
         reference?: string;
         notes?: string;
         bankAccountId?: string;
+        /** Turno del que sale el efectivo (SPEC 72). */
+        cashSessionId?: string;
+        /** De la cola del POS: si excede el saldo queda no conciliado (SPEC 72). */
+        offline?: boolean;
         userId: string;
         roleSlug: string;
         userLabel?: string;
     },
 ): Promise<{ payment: SupplierPayment; invoice: InvoiceWithDetails }> => {
+    if (input.cashSessionId && input.paymentMethod !== 'cash') {
+        throw badRequest('Solo un pago en efectivo sale del cajón');
+    }
     // El abono se fecha a mano y mueve el saldo del periodo: no puede caer en
     // uno ya cerrado.
     await assertPeriodOpen(input.paidAt ? new Date(input.paidAt) : new Date(), 'Abono');
 
+    const actor: PaymentActor = {
+        userId: input.userId,
+        roleSlug: input.roleSlug,
+        userLabel: input.userLabel,
+    };
     const { payment, invoice } = await invoicesRepo.registerPayment(invoiceId, {
         amount: input.amount,
         paymentMethod: input.paymentMethod,
@@ -344,8 +481,11 @@ export const registerPayment = async (
         ...(input.reference ? { reference: input.reference.trim() } : {}),
         ...(input.notes ? { notes: input.notes.trim() } : {}),
         ...(input.bankAccountId ? { bankAccountId: input.bankAccountId } : {}),
+        ...(input.cashSessionId ? { cashSessionId: input.cashSessionId } : {}),
+        ...(input.offline ? { offline: true } : {}),
         createdBy: input.userId,
         ...(input.userLabel ? { createdByLabel: input.userLabel } : {}),
+        assertSessionAccess: sessionAccessFor(actor),
     });
 
     const supplier = await suppliersRepo.getSupplierById(invoice.supplierId);
@@ -354,24 +494,102 @@ export const registerPayment = async (
     }
     const enriched = await enrichInvoice(invoice, supplier, false);
 
+    if (payment.status === 'unreconciled') {
+        await recordAudit({
+            action: 'supplierPayment.unreconciled',
+            entity: 'supplierPayment',
+            entityId: payment.id,
+            summary: `Abono sin conexión de ${payment.amount.toFixed(2)} a la factura ` +
+                `${invoice.invoiceNumber} de ${supplier.name} excede su saldo ` +
+                `(${enriched.balance.toFixed(2)}); queda no conciliado`,
+            userId: input.userId,
+            roleSlug: input.roleSlug,
+            metadata: {
+                invoiceId,
+                amount: payment.amount,
+                paymentMethod: payment.paymentMethod,
+                balance: enriched.balance,
+                cashSessionId: payment.cashSessionId ?? null,
+            },
+        });
+        await notifyUnreconciledPayment({
+            amount: payment.amount,
+            invoiceNumber: invoice.invoiceNumber,
+            supplierName: supplier.name,
+            balance: enriched.balance,
+            paymentMethod: payment.paymentMethod,
+            cashierLabel: input.userLabel ?? input.userId,
+        });
+        return { payment, invoice: enriched };
+    }
+
+    await auditPaymentCreated(payment, enriched, supplier, actor, false);
+    return { payment, invoice: enriched };
+};
+
+/** Abonos no conciliados pendientes, para «No conciliados» del admin. */
+export const listUnreconciledPayments = (): Promise<SupplierPayment[]> =>
+    invoicesRepo.listUnreconciledPayments();
+
+/** Aplica a otra factura o descarta un abono no conciliado (SPEC 72). */
+/**
+ * Regularizar en lote y resolver «No conciliados» es tarea del admin (SPEC 72,
+ * requisitos 8 y 9). El cajero tiene `invoices:write` para capturar facturas;
+ * sin este check podría cerrar por API la revisión de su propio pago de más.
+ */
+export const assertCanRegularizePayments = (roleSlug: string): void => {
+    if (roleSlug !== 'admin' && roleSlug !== 'manager') {
+        throw forbidden('Solo un administrador o gerente puede regularizar abonos');
+    }
+};
+
+export const resolveUnreconciledPayment = async (
+    paymentId: string,
+    input: {
+        action: 'apply' | 'discard';
+        invoiceId?: string;
+        reason: string;
+        userId: string;
+        roleSlug: string;
+    },
+): Promise<{ payment: SupplierPayment; invoice: InvoiceWithDetails | null }> => {
+    assertCanRegularizePayments(input.roleSlug);
+    const result = await invoicesRepo.resolveUnreconciledPayment(paymentId, {
+        action: input.action,
+        invoiceId: input.invoiceId,
+        reason: input.reason.trim(),
+        userId: input.userId,
+    });
+
+    let invoice: InvoiceWithDetails | null = null;
+    if (result.invoice) {
+        const supplier = await suppliersRepo.getSupplierById(result.invoice.supplierId);
+        if (!supplier) {
+            throw notFound('Proveedor');
+        }
+        invoice = await enrichInvoice(result.invoice, supplier, false);
+    }
+
     await recordAudit({
-        action: 'supplierPayment.created',
+        action: 'supplierPayment.unreconciled_resolved',
         entity: 'supplierPayment',
-        entityId: payment.id,
-        summary: `Abono de ${input.amount.toFixed(2)} a la factura ` +
-            `${invoice.invoiceNumber} de ${supplier.name} (${input.paymentMethod}); ` +
-            `saldo ${enriched.balance.toFixed(2)}`,
+        entityId: paymentId,
+        summary: input.action === 'apply'
+            ? `Abono no conciliado de ${result.payment.amount.toFixed(2)} aplicado a la ` +
+                `factura ${invoice?.invoiceNumber ?? input.invoiceId}: ${input.reason.trim()}`
+            : `Abono no conciliado de ${result.payment.amount.toFixed(2)} descartado: ` +
+                input.reason.trim(),
         userId: input.userId,
         roleSlug: input.roleSlug,
         metadata: {
-            invoiceId,
-            amount: input.amount,
-            paymentMethod: input.paymentMethod,
-            balance: enriched.balance,
+            action: input.action,
+            invoiceId: result.payment.invoiceId,
+            originalInvoiceId: result.payment.originalInvoiceId ?? null,
+            reason: input.reason.trim(),
         },
     });
 
-    return { payment, invoice: enriched };
+    return { payment: result.payment, invoice };
 };
 
 /**
