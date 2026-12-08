@@ -118,6 +118,18 @@ describe('SPEC 73 · destino del retiro', () => {
         })).rejects.toMatchObject({ statusCode: 400 });
     });
 
+    it('cualquier movimiento fechado en un periodo cerrado se rechaza', async () => {
+        await accountingRepo.saveSettings({ closedThrough: new Date('2026-01-31') }, 'admin-user');
+        await expect(cashSessionsService.addCashBoxMovement('admin-user', 'admin', {
+            type: 'withdrawal', amount: 10, reason: 'Retiro', destination: 'other',
+            occurredAt: '2026-01-15T12:00:00.000Z',
+        })).rejects.toMatchObject({ statusCode: 400 });
+        await expect(cashSessionsService.addCashBoxMovement('admin-user', 'admin', {
+            type: 'deposit', amount: 10, reason: 'Depósito',
+            occurredAt: '2026-01-15T12:00:00.000Z',
+        })).rejects.toMatchObject({ statusCode: 400 });
+    });
+
     it('bank sube el saldo de la cuenta y baja el esperado del cajón', async () => {
         const cajero = unique('cajero');
         const session = await cashSessionsService.openSession(cajero, 1000);
@@ -333,17 +345,97 @@ describe('SPEC 73 · regularización', () => {
         }, admin);
         expect(result.movements).toMatchObject([{ cashSessionId: null, amount: 4200 }]);
 
-        // La caja muestra su cierre local (5000) como heredado.
+        // La caja muestra su cierre local (5000) como heredado; el cajero cuenta 790.
+        // Lo heredado pasa a ser el conteo regularizado y su diferencia se conserva.
         const next = await cashSessionsService.openSession(cajero, 5000, {
-            openingCounted: 5000, inheritedFloat: 5000,
+            openingCounted: 790, inheritedFloat: 5000,
         });
-        expect(next).toMatchObject({ openingAmount: 800, openingCounted: 800 });
-        expect(next.openingDifference).toBe(0);
+        expect(next).toMatchObject({
+            openingAmount: 790, openingCounted: 790, inheritedFloat: 800, openingDifference: -10,
+        });
+        const openingAudit = await db().collection('auditLogs')
+            .where('action', '==', 'cash.opening_difference').get();
+        expect(openingAudit.docs[0].get('metadata'))
+            .toMatchObject({ openingDifference: -10, previousSessionId: null });
+        // La diferencia es posterior a la regularización: el último corte no la carga.
+        const closed = await db().collection('cashSessions').doc(previous.id).get();
+        expect(closed.get('followingOpeningDifference')).toBeUndefined();
         const regularization = await db().collection('cashRegularizations')
             .doc(result.regularization.id).get();
         expect(regularization.get('pendingForNextSession')).toBe(false);
         expect(regularization.get('nextSessionId')).toBe(next.id);
+
+        // Sus retiros no se cancelan: el reverso inflaría el efectivo del balance.
+        await expect(cancelCashMovement(result.movements[0].id, 'Error de captura', admin))
+            .rejects.toMatchObject({ statusCode: 400 });
     });
+
+    it('repetir sin turno abierto parte del conteo anterior, no del último corte',
+        async () => {
+            const cajero = unique('cajero');
+            const previous = await cashSessionsService.openSession(cajero, 5000);
+            await cashSessionsService.closeSession(previous.id, cajero, 'cashier', 5000);
+            await regularizeCash({
+                countedCash: 800, cutoffAt: new Date().toISOString(),
+                split: { owner: 0, other: 4200 },
+            }, admin);
+
+            const preview = await previewCashRegularization({
+                countedCash: 800, cutoffAt: new Date().toISOString(),
+            });
+            expect(preview.expected).toBe(800);
+            const again = await regularizeCash({
+                countedCash: 800, cutoffAt: new Date().toISOString(),
+                split: { owner: 0, other: 0 }, confirmRepeat: true,
+            }, admin);
+            expect(again.movements).toHaveLength(0);
+        });
+
+    it('dos regularizaciones simultáneas: solo una se aplica', async () => {
+        const cajero = unique('cajero');
+        await cashSessionsService.openSession(cajero, 1000);
+        const input = {
+            countedCash: 900, cutoffAt: new Date().toISOString(),
+            split: { owner: 0, other: 100 }, confirmRepeat: true,
+        };
+        const results = await Promise.allSettled([
+            regularizeCash(input, admin), regularizeCash(input, admin),
+        ]);
+        expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+        expect((await db().collection('cashRegularizations').get()).size).toBe(1);
+    });
+
+    it('una regularización con corte en un periodo cerrado se rechaza', async () => {
+        const cajero = unique('cajero');
+        await cashSessionsService.openSession(cajero, 100);
+        await accountingRepo.saveSettings({ closedThrough: new Date('2026-01-31') }, 'admin-user');
+        await expect(regularizeCash({
+            countedCash: 100, cutoffAt: '2026-01-15T12:00:00.000Z',
+            split: { owner: 0, other: 0 },
+        }, admin)).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    it('una caja sin arqueo también consume la regularización y abre con el conteo',
+        async () => {
+            const cajero = unique('cajero');
+            const previous = await cashSessionsService.openSession(cajero, 5000);
+            await cashSessionsService.closeSession(previous.id, cajero, 'cashier', 5000);
+            const result = await regularizeCash({
+                countedCash: 800, cutoffAt: new Date().toISOString(),
+                split: { owner: 0, other: 4200 },
+            }, admin);
+
+            const next = await cashSessionsService.openSession(cajero, 5000);
+            expect(next.openingAmount).toBe(800);
+            const regularization = await db().collection('cashRegularizations')
+                .doc(result.regularization.id).get();
+            expect(regularization.get('nextSessionId')).toBe(next.id);
+
+            // Consumida: el turno siguiente ya no la toma.
+            await cashSessionsService.closeSession(next.id, cajero, 'cashier', 800);
+            const after = await cashSessionsService.openSession(cajero, 300);
+            expect(after.openingAmount).toBe(300);
+        });
 
     it('un conteo mayor que el esperado se registra como sobrante', async () => {
         const cajero = unique('cajero');

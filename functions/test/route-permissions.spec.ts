@@ -252,7 +252,8 @@ describe('cobertura de autorización de las rutas', () => {
             // SPEC 72: el cajero abona desde el mostrador con `pos:write`; el
             // controlador limita ese camino al efectivo de su turno o a tarjeta.
             'InvoicesController.addPayment invoices:write|pos:write',
-            'ReportExportsController.download dashboard:read|reportDownloads:read',
+            'ReportExportsController.download ' +
+                'dashboard:read|reportDownloads:read|inventory:write',
         ]);
     });
 

@@ -86,6 +86,22 @@ describe('comisión de tarjeta (cálculo puro)', () => {
         expect(fee).toEqual({ baseCents: 350, ivaCents: 56, source: 'estimated' });
     });
 
+    it('la primera tasa no se estima hacia atrás en días ya cerrados al guardarla', () => {
+        const first = { ...MP, effectiveFrom: '2026-10-01', closedThroughAtSave: '2026-09-30' };
+        expect(rateForDay([first], '2026-09-30')).toBeNull();
+        expect(saleCardFee(sale({ day: '2026-09-15' }), [first]).source).toBe('none');
+        // Entre el cierre y la tasa sigue la estimación con la primera.
+        const late = { ...first, effectiveFrom: '2026-10-10' };
+        expect(rateForDay([late], '2026-10-05')?.rate).toBe(3.5);
+    });
+
+    it('una tasa guardada después del cierre no le quita la comisión a lo cerrado', () => {
+        const r1 = { ...MP, rate: 4, effectiveFrom: '2026-12-10' };
+        const r0 = { ...MP, effectiveFrom: '2026-12-01', closedThroughAtSave: '2026-11-30' };
+        expect(rateForDay([r1, r0], '2026-11-15')?.rate).toBe(4);
+        expect(rateForDay([r1, r0], '2026-12-05')?.rate).toBe(3.5);
+    });
+
     it('sin tasa configurada la comisión es 0 y hay aviso', () => {
         const tally = tallyCardFees([sale()], []);
         expect(tally.summary.base).toBe(0);

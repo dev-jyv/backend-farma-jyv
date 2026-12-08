@@ -166,3 +166,35 @@ describe('abonos a proveedor: idempotencia', () => {
         expect(await invoicesRepo.listPaymentsForInvoice(b.id)).toHaveLength(0);
     });
 });
+
+describe('abonos a proveedor: llave por caja (deviceId)', () => {
+    const abonoDe = (userId: string, invoiceId: string, key: string, deviceId?: string) =>
+        runIdempotentSupplierPayment({
+            userId,
+            deviceId,
+            invoiceId,
+            key,
+            run: () => invoicesService.registerPayment(invoiceId, {
+                amount: 100, paymentMethod: 'card', userId, roleSlug: 'admin',
+            }),
+        });
+
+    it('otro usuario que sincroniza la cola de la misma caja no duplica el abono',
+        async () => {
+            const factura = await crearFactura();
+            const key = unique('abono');
+            const primero = await abonoDe('uid-cajero', factura.id, key, 'caja-1');
+            const sincronizado = await abonoDe('uid-admin', factura.id, key, 'caja-1');
+            expect(sincronizado.payment.id).toBe(primero.payment.id);
+            expect((await invoicesService.getInvoice(factura.id)).balance).toBe(200);
+        });
+
+    it('una llave vieja por usuario se respeta al reintentar con deviceId', async () => {
+        const factura = await crearFactura();
+        const key = unique('abono');
+        const viejo = await abonoDe('uid-cajero', factura.id, key);
+        const nuevo = await abonoDe('uid-cajero', factura.id, key, 'caja-1');
+        expect(nuevo.payment.id).toBe(viejo.payment.id);
+        expect((await invoicesService.getInvoice(factura.id)).balance).toBe(200);
+    });
+});

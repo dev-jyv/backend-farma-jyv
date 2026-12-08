@@ -407,6 +407,21 @@ describe('SPEC 72 · gasto supplier', () => {
             .where('action', '==', 'cash.supplier_expense_legacy').get();
         expect(audits.size).toBe(3);
     });
+
+    it('un gasto no se puede corregir a categoría supplier', async () => {
+        const cajero = unique('cajero');
+        const session = await cashSessionsService.openSession(cajero, 500);
+        const gasto = await cashSessionsService.addMovement(session.id, cajero, 'cashier', {
+            type: 'expense', amount: 30, reason: 'Papelería', category: 'other',
+            description: 'Hojas', appVersion: '1.2.0',
+        });
+        await expect(cashSessionsService.updateExpense(gasto.id, cajero, 'cashier', {
+            category: 'supplier',
+        })).rejects.toMatchObject({
+            statusCode: 400,
+            message: 'Para pagar a un proveedor usa Pagar a proveedor',
+        });
+    });
 });
 
 
@@ -461,8 +476,10 @@ describe('SPEC 72 · controlador', () => {
             expect(fresh.balance).toBe(0);
             const [payment] = await invoicesService.listPayments(created.id);
             expect(payment.cashSessionId).toBeNull();
-            expect(payment.paidAt.toDate().toISOString().slice(0, 10))
-                .toBe(created.invoiceDate.toDate().toISOString().slice(0, 10));
+            // Mediodía UTC: en México sigue siendo el día de la factura.
+            expect(payment.paidAt.toDate().toISOString()).toBe(
+                `${created.invoiceDate.toDate().toISOString().slice(0, 10)}T12:00:00.000Z`,
+            );
         }
 
         const again = await controller.bulkPayments(body, admin);
@@ -471,6 +488,45 @@ describe('SPEC 72 · controlador', () => {
         const payments = await db().collection('supplierPayments')
             .where('supplierId', '==', s.id).get();
         expect(payments.size).toBe(10);
+    }, 60_000);
+
+    it('agotado el presupuesto las facturas responden diferidas sin consumir llave',
+        async () => {
+            const s = await supplier();
+            const admin = user(unique('admin'), 'admin', []);
+            const created = await invoice(s.id, 90);
+            const body = {
+                paymentMethod: 'cash' as const,
+                items: [{ invoiceId: created.id, idempotencyKey: unique('lote') }],
+            };
+            const local = new InvoicesController();
+            local.bulkBudgetMs = 0;
+            const deferred = await local.bulkPayments(body, admin);
+            expect(deferred.data).toEqual([{
+                invoiceId: created.id, ok: false, error: 'Diferida: reintenta', deferred: true,
+            }]);
+            expect(await paidTotal(created.id)).toBe(0);
+
+            const retried = await controller.bulkPayments(body, admin);
+            expect(retried.data[0].ok).toBe(true);
+            expect(await paidTotal(created.id)).toBe(90);
+        });
+
+    it('el lote no abona en el último día de un periodo cerrado', async () => {
+        const s = await supplier();
+        const admin = user(unique('admin'), 'admin', []);
+        const created = await invoice(s.id, 70, '2026-10-31');
+        await accountingCore.closePeriod('2026-10-31', 'admin-user', 'admin');
+        try {
+            const result = await controller.bulkPayments({
+                paymentMethod: 'card',
+                items: [{ invoiceId: created.id, idempotencyKey: unique('lote') }],
+            }, admin);
+            expect(result.data[0].ok).toBe(false);
+            expect(await paidTotal(created.id)).toBe(0);
+        } finally {
+            await accountingCore.closePeriod(null, 'admin-user', 'admin');
+        }
     });
 
     it('el lote reporta la factura que falla y aplica las demás', async () => {

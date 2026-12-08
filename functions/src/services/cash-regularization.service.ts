@@ -62,7 +62,11 @@ interface PreviewCents {
 }
 
 const buildPreview = async (countedCash: number, cutoff: Date): Promise<PreviewCents> => {
-    const open = await cashSessionsRepo.listOpenSessions();
+    const [open, previous, settings] = await Promise.all([
+        cashSessionsRepo.listOpenSessions(),
+        regularizationsRepo.getLatest(),
+        accountingRepo.getSettings(),
+    ]);
     if (open.length > 1) {
         throw badRequest(
             `Hay ${open.length} turnos abiertos: deja uno solo abierto antes de regularizar`,
@@ -77,13 +81,14 @@ const buildPreview = async (countedCash: number, cutoff: Date): Promise<PreviewC
         if (!last) {
             throw badRequest('No hay turnos de caja para regularizar');
         }
-        expected = last.countedCashAmount ?? last.expectedCashAmount ?? 0;
+        // Una regularización posterior al último corte ya dejó el cajón en su
+        // conteo: repetirla parte de ahí, no vuelve a retirar lo ya retirado.
+        const regularizedAfterClose = previous && last.closedAt &&
+            previous.cutoffAt.toMillis() > last.closedAt.toMillis();
+        expected = regularizedAfterClose
+            ? previous.countedCash
+            : last.countedCashAmount ?? last.expectedCashAmount ?? 0;
     }
-
-    const [previous, settings] = await Promise.all([
-        regularizationsRepo.getLatest(),
-        accountingRepo.getSettings(),
-    ]);
     // Lo explicado se cuenta desde la regularización anterior (o el arranque
     // contable): antes de eso ya quedó regularizado.
     const lower = previous?.cutoffAt.toDate() ?? settings.startDate?.toDate() ?? new Date(0);
@@ -189,9 +194,8 @@ export const regularizeCash = async (
     } else if (ownerCents + otherCents !== 0) {
         throw badRequest('Sin faltante no hay nada que repartir entre socio y otro');
     }
-    if (ownerCents > 0) {
-        await assertPeriodOpen(cutoff, 'Retiro del socio');
-    }
+    // Los retiros y la regularización se fechan al corte: nunca en un periodo cerrado.
+    await assertPeriodOpen(cutoff, ownerCents > 0 ? 'Retiro del socio' : 'Regularización');
 
     const parts: Array<{
         part: CashRegularizationPart;
@@ -226,6 +230,20 @@ export const regularizeCash = async (
     const reason = 'Regularización de efectivo';
 
     return db().runTransaction(async (transaction) => {
+        // Lo que decidió la vista previa se vuelve a leer aquí: dos regularizaciones
+        // a la vez, o un turno que abrió en medio, no deben aplicarse las dos.
+        const [latestSnapshot, openSnapshot] = await Promise.all([
+            transaction.get(regularizationsRepo.latestQuery()),
+            transaction.get(cashSessionsRepo.openSessionsQuery()),
+        ]);
+        const openIds = openSnapshot.docs.map((doc) => doc.id);
+        if (
+            (latestSnapshot.docs[0]?.id ?? null) !== (previous?.id ?? null) ||
+            openIds.length !== (preview.cashSessionId ? 1 : 0) ||
+            (preview.cashSessionId && openIds[0] !== preview.cashSessionId)
+        ) {
+            throw conflict('La caja cambió mientras se regularizaba: vuelve a intentarlo');
+        }
         const [settingsDoc, accounts, sessionDoc] = await Promise.all([
             ownerCents > 0 ? transaction.get(accountingRepo.settingsRef()) : Promise.resolve(null),
             input.bankAccount

@@ -65,7 +65,13 @@ export const assertCanExportReport = (
     if (hasPermission(access.permissions ?? [], 'dashboard', 'read', access.roleSlug)) {
         return;
     }
-    // El guard ya exigió una de las dos áreas; se vuelve a mirar aquí para que
+    // El pedido a proveedor (SPEC 75) es de inventario: el gerente no tiene
+    // `dashboard`; `write`, no `read`, que el cajero tiene. Solo abre ese reporte.
+    if (report === 'pedido-proveedor' &&
+        hasPermission(access.permissions ?? [], 'inventory', 'write', access.roleSlug)) {
+        return;
+    }
+    // El guard ya exigió una de las áreas; se vuelve a mirar aquí para que
     // un llamador interno sin guard (el correo, un script) no abra nada de más.
     const allowed = hasPermission(access.permissions ?? [], 'reportDownloads', 'read') &&
         REPORT_DOWNLOAD_KEYS.includes(report) &&

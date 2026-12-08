@@ -206,7 +206,8 @@ describe('reportsPdf: las 11 rutas PDF', () => {
         expect(rutas.sort()).toEqual([
             'accounting/exports/balance-sheet.pdf accounting:read',
             'accounting/exports/income-statement.pdf accounting:read',
-            'reports/exports/:report dashboard:read|reportDownloads:read',
+            // SPEC 75: el gerente baja el pedido a proveedor con `inventory:write`.
+            'reports/exports/:report dashboard:read|reportDownloads:read|inventory:write',
             'reports/exports/expenses-monthly.pdf dashboard:read',
             'reports/exports/expiring.pdf dashboard:read',
             'reports/exports/inventory.pdf dashboard:read',

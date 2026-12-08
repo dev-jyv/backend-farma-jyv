@@ -905,6 +905,12 @@ export interface CardFeeRate {
     ivaOnFee: boolean;
     /** Día local `YYYY-MM-DD` desde el que aplica. */
     effectiveFrom: string;
+    /**
+     * Último día cerrado (`YYYY-MM-DD`) cuando se guardó la tasa. Antes de la
+     * primera tasa se estima con ella solo después de este día: guardarla no
+     * cambia periodos ya cerrados.
+     */
+    closedThroughAtSave?: string | null;
     savedAt?: Timestamp | null;
     savedBy?: string | null;
 }

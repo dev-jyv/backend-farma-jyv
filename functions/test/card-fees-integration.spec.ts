@@ -208,6 +208,23 @@ describe('SPEC 74 - comisión de tarjeta en los reportes', () => {
         expect(statement.operatingExpenses.cardFees.base).toBe(3.5);
     });
 
+    it('una tasa no puede empezar dentro de un periodo cerrado', async () => {
+        await accountingCore.closePeriod('2026-10-31', 'admin-user', 'admin');
+        try {
+            await expect(accountingCore.updateSettings({
+                cardFees: { rate: 4, fixedFee: 0, ivaOnFee: true, effectiveFrom: '2026-10-31' },
+            }, 'admin-user', 'admin')).rejects.toMatchObject({ statusCode: 400 });
+            const settings = await accountingCore.updateSettings({
+                // 3.5 %, la misma tasa de los demás casos: el historial se acumula.
+                cardFees: { rate: 3.5, fixedFee: 0, ivaOnFee: true, effectiveFrom: '2026-11-01' },
+            }, 'admin-user', 'admin');
+            expect(settings.cardFees?.history.slice(-1)[0].closedThroughAtSave)
+                .toBe('2026-10-31');
+        } finally {
+            await accountingCore.closePeriod(null, 'admin-user', 'admin');
+        }
+    });
+
     it('un cobro Point guarda `fee` y `netReceived` y su comisión no sale de la tasa',
         async () => {
             await accountingCore.updateSettings({

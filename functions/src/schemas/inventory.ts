@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { cursorField, isoDate, money, paginationFields, positiveMoney, qty } from './common';
 import { createProductSchema } from './catalog';
 import { idempotencyKeySchema } from './sales';
+import { posDeviceIdSchema } from './pos-health';
 import { APP_TIME_ZONE, getZonedYmd } from '../utils/timezone';
 
 /** Hoy en la farmacia: después de las 18:00 de México el día UTC ya es mañana. */
@@ -268,6 +269,8 @@ export const createSupplierPaymentSchema = z.object({
      * no conciliado en vez de rechazarse, porque el dinero ya salió.
      */
     offline: z.boolean().optional(),
+    /** Caja que lo capturó: la llave pasa a ser `<deviceId>:<llave>` (como SPEC 54). */
+    deviceId: posDeviceIdSchema.optional(),
 }).refine(
     (data) => !data.cashSessionId || data.paymentMethod === 'cash',
     { message: 'Solo un pago en efectivo sale del cajón', path: ['cashSessionId'] },

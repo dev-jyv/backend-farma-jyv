@@ -25,7 +25,7 @@ import { hasPermission } from '../../constants/permissions';
 import { badRequest, forbidden } from '../../utils/errors';
 import { getCurrentSession } from '../../services/cash-sessions.service';
 import { recordAudit } from '../../services/audit.service';
-import { calendarDayOf } from '../../utils/calendar-date';
+import { calendarDayOf, toCalendarTimestamp } from '../../utils/calendar-date';
 import {
     RequireAnyPermission,
 } from '../identity/decorators/require-permission.decorator';
@@ -38,6 +38,9 @@ type UpdateInvoiceAccountingInput = z.infer<typeof updateInvoiceAccountingSchema
 type VoidSupplierPaymentInput = z.infer<typeof voidSupplierPaymentSchema>;
 type BulkSupplierPaymentsInput = z.infer<typeof bulkSupplierPaymentsSchema>;
 type ResolveSupplierPaymentInput = z.infer<typeof resolveSupplierPaymentSchema>;
+
+/** Presupuesto de `POST /invoices/payments/bulk`, igual al de `/sales/bulk`. */
+export const BULK_PAYMENTS_BUDGET_MS = 40_000;
 
 const resolveParamsSchema = z.object({ paymentId: idParamSchema.shape.id });
 type ResolveParams = z.infer<typeof resolveParamsSchema>;
@@ -138,9 +141,16 @@ export class InvoicesController {
     }
 
     /**
+     * Presupuesto del lote en ms, como `/sales/bulk` (SPEC 48): la función vive
+     * 60 s. Propiedad de la instancia para que una prueba lo fuerce.
+     */
+    bulkBudgetMs = BULK_PAYMENTS_BUDGET_MS;
+
+    /**
      * Regularización en lote (SPEC 72): cada factura recibe un abono por su saldo
      * con `paidAt = invoiceDate`, sin turno, con su propia llave. Una que falla no
-     * detiene a las demás; reintentar el lote devuelve los mismos abonos.
+     * detiene a las demás; reintentar el lote devuelve los mismos abonos. Las que
+     * no alcanzan el presupuesto responden diferidas, sin tocar su llave.
      */
     @Post('payments/bulk')
     @RequirePermission('invoices')
@@ -149,25 +159,41 @@ export class InvoicesController {
         @CurrentUser() user: AuthUser,
     ) {
         invoicesService.assertCanRegularizePayments(user.role.slug);
+        const deadline = Date.now() + this.bulkBudgetMs;
         const results: Array<
             | { invoiceId: string; ok: true; paymentId: string }
-            | { invoiceId: string; ok: false; error: string }
+            | { invoiceId: string; ok: false; error: string; deferred?: true }
         > = [];
         for (const item of body.items) {
+            if (Date.now() >= deadline) {
+                results.push({
+                    invoiceId: item.invoiceId,
+                    ok: false,
+                    error: 'Diferida: reintenta',
+                    deferred: true,
+                });
+                continue;
+            }
             try {
                 const result = await runIdempotentSupplierPayment({
                     userId: user.uid,
                     invoiceId: item.invoiceId,
                     key: item.idempotencyKey,
                     run: async () => {
-                        const invoice = await invoicesService.getInvoice(item.invoiceId);
+                        const invoice = await invoicesService.getInvoice(
+                            item.invoiceId,
+                            { fileUrl: false },
+                        );
                         if (invoice.balance <= 0.01) {
                             throw badRequest('La factura no tiene saldo por pagar');
                         }
                         return invoicesService.registerPayment(item.invoiceId, {
                             amount: invoice.balance,
                             paymentMethod: body.paymentMethod,
-                            paidAt: calendarDayOf(invoice.invoiceDate),
+                            // Mediodía UTC, como `createInvoiceWithPayment`: a
+                            // medianoche se leería el día anterior en México.
+                            paidAt: toCalendarTimestamp(calendarDayOf(invoice.invoiceDate))
+                                .toDate().toISOString(),
                             ...(body.bankAccountId ? { bankAccountId: body.bankAccountId } : {}),
                             userId: user.uid,
                             roleSlug: user.role.slug,
@@ -214,7 +240,7 @@ export class InvoicesController {
         @CurrentUser() user: AuthUser,
         @Headers('idempotency-key') idempotencyHeader?: string,
     ) {
-        const { idempotencyKey, ...payment } = body;
+        const { idempotencyKey, deviceId, ...payment } = body;
         await assertCanPayFromPos(user, payment);
         const rawKey = idempotencyKey ?? idempotencyHeader;
         const key = rawKey
@@ -222,6 +248,7 @@ export class InvoicesController {
             : undefined;
         const result = await runIdempotentSupplierPayment({
             userId: user.uid,
+            deviceId,
             invoiceId: params.id,
             key,
             run: () => invoicesService.registerPayment(params.id, {

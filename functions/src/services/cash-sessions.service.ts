@@ -28,7 +28,6 @@ import * as cashMovementsRepo from '../repositories/cash-movements.repository';
 import * as returnsRepo from '../repositories/sale-returns.repository';
 import * as readingsRepo from '../repositories/cash-readings.repository';
 import * as unreconciledRepo from '../repositories/unreconciled-sales.repository';
-import * as regularizationsRepo from '../repositories/cash-regularizations.repository';
 import { renderCashReportHtml } from './cash-reports.service';
 import { ReceiptWidth } from './receipts.service';
 import { Timestamp } from 'firebase-admin/firestore';
@@ -354,50 +353,43 @@ export const openSession = async (
     openingAmount: number,
     opening: OpeningCountInput & { roleSlug?: string | null } = {},
 ): Promise<CashSession> => {
-    // Regularización sin turno abierto (SPEC 73): el fondo heredado que muestra
-    // la caja es su cierre local, anterior a la regularización. El siguiente
-    // turno toma el conteo regularizado como heredado y como fondo.
-    const regularization = typeof opening.inheritedFloat === 'number'
-        ? await regularizationsRepo.getPendingForNextSession()
-        : null;
-    if (regularization) {
-        opening = {
-            ...opening,
-            openingCounted: regularization.countedCash,
-            inheritedFloat: regularization.countedCash,
-        };
-    }
-    const counted = opening.openingCounted;
-    const hasCount = typeof counted === 'number';
-    const inherited = hasCount && typeof opening.inheritedFloat === 'number'
-        ? opening.inheritedFloat
+    const note = typeof opening.openingCounted === 'number'
+        ? opening.openingNote?.trim() || undefined
         : undefined;
-    const openingDifference = inherited !== undefined
-        ? round2(counted! - inherited)
-        : undefined;
-    const note = hasCount ? opening.openingNote?.trim() || undefined : undefined;
     const reportedOpenedAt = resolveReportedOpenedAt(opening.openedAt);
+    let counted: number | undefined;
+    let inherited: number | undefined;
+    let openingDifference: number | undefined;
 
-    const created = await cashSessionsRepo.createCashSessionIfNoneOpen({
-        openedBy: userId,
-        // Para medir el tope de descuento de sus ventas subidas por otro (SPEC 54).
-        ...(opening.roleSlug ? { openedByRoleSlug: opening.roleSlug } : {}),
-        openingAmount: hasCount ? counted! : openingAmount,
-        ...(hasCount ? { openingCounted: counted } : {}),
-        ...(inherited !== undefined ? { inheritedFloat: inherited, openingDifference } : {}),
-        ...(note ? { openingNote: note } : {}),
-        ...(reportedOpenedAt ? { reportedOpenedAt } : {}),
-        expectedCashAmount: null,
-        countedCashAmount: null,
-        cashDifference: null,
-        summary: null,
-        closedBy: null,
-        closedAt: null,
+    const created = await cashSessionsRepo.createCashSessionIfNoneOpen((regularization) => {
+        counted = opening.openingCounted;
+        const hasCount = typeof counted === 'number';
+        // Regularización sin turno abierto (SPEC 73): el heredado que muestra la
+        // caja es su cierre local, anterior a ella. Lo heredado pasa a ser el
+        // conteo regularizado; lo que cuenta el cajero sigue siendo su fondo.
+        inherited = hasCount
+            ? regularization?.countedCash ?? opening.inheritedFloat
+            : undefined;
+        openingDifference = inherited !== undefined ? round2(counted! - inherited) : undefined;
+        return {
+            openedBy: userId,
+            // Para medir el tope de descuento de sus ventas subidas por otro (SPEC 54).
+            ...(opening.roleSlug ? { openedByRoleSlug: opening.roleSlug } : {}),
+            // Sin arqueo (POS anterior) el fondo es el conteo regularizado.
+            openingAmount: hasCount ? counted! : regularization?.countedCash ?? openingAmount,
+            ...(hasCount ? { openingCounted: counted } : {}),
+            ...(inherited !== undefined ? { inheritedFloat: inherited, openingDifference } : {}),
+            ...(note ? { openingNote: note } : {}),
+            ...(reportedOpenedAt ? { reportedOpenedAt } : {}),
+            expectedCashAmount: null,
+            countedCashAmount: null,
+            cashDifference: null,
+            summary: null,
+            closedBy: null,
+            closedAt: null,
+        };
     });
     const { previousSessionId, ...session } = created;
-    if (regularization) {
-        await regularizationsRepo.markConsumed(regularization.id, session.id);
-    }
 
     // Contado igual a lo heredado: sin auditoría (SPEC 63).
     if (openingDifference !== undefined && Math.abs(openingDifference) >= 0.01) {
@@ -879,6 +871,10 @@ export const updateExpense = async (
     }
     if (patch.reason !== undefined && !patch.reason.trim()) {
         throw badRequest('El motivo es requerido');
+    }
+    // SPEC 72: convertir un gasto en pago a proveedor saltaría «Pagar a proveedor».
+    if (patch.category === 'supplier' && movement.category !== 'supplier') {
+        throw badRequest(SUPPLIER_EXPENSE_BLOCKED_MESSAGE);
     }
 
     // La descripción obligatoria se valida contra la categoría **resultante**,

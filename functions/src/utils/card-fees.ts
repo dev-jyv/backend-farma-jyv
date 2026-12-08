@@ -54,7 +54,9 @@ export const cardAmountCents = (
 /**
  * Tasa vigente en un día local (`YYYY-MM-DD`): la de mayor `effectiveFrom` que no
  * lo rebase; entre dos con la misma fecha, la guardada después (una corrección).
- * Antes de la primera tasa se usa la primera (la venta sale estimada igual).
+ * Antes de la primera tasa se usa la primera (la venta sale estimada igual),
+ * salvo en días que ya estaban cerrados cuando se guardó (`closedThroughAtSave`):
+ * ahí no hay tasa y la venta sale sin comisión con su advertencia.
  */
 export const rateForDay = (history: CardFeeRate[], ymd: string): CardFeeRate | null => {
     if (history.length === 0) {
@@ -62,13 +64,16 @@ export const rateForDay = (history: CardFeeRate[], ymd: string): CardFeeRate | n
     }
     // `sort` es estable: a igual fecha conserva el orden de guardado.
     const ordered = [...history].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
-    let current = ordered[0];
+    let current: CardFeeRate | null = null;
     for (const entry of ordered) {
         if (entry.effectiveFrom <= ymd) {
             current = entry;
         }
     }
-    return current;
+    // Antes de toda tasa: la primera que ya existía cuando ese día cerró (o que
+    // se guardó con el día abierto). Una tasa posterior al cierre no lo cambia.
+    return current ?? ordered.find((entry) =>
+        !entry.closedThroughAtSave || ymd > entry.closedThroughAtSave) ?? null;
 };
 
 /**

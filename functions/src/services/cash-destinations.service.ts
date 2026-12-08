@@ -111,8 +111,12 @@ export const commitDestinedMovement = async (input: {
 }): Promise<CashMovement> => {
     const { resolved } = input;
     const owner = needsOwner(input.type, resolved);
-    if (owner) {
-        await assertPeriodOpen(input.occurredAt ?? new Date(), 'Movimiento del socio');
+    // Todo movimiento fechado cuenta en su periodo: uno cerrado no cambia de cifra.
+    if (owner || input.occurredAt) {
+        await assertPeriodOpen(
+            input.occurredAt ?? new Date(),
+            owner ? 'Movimiento del socio' : 'Movimiento de caja',
+        );
     }
     const bankAccountId = input.type === 'withdrawal' && resolved.destination === 'bank'
         ? resolved.bankAccountId
@@ -232,6 +236,13 @@ export const cancelCashMovement = async (
             (movement.bankAccountId && !movement.bankMovementId)
         ) {
             throw badRequest('Este movimiento se cancela desde el módulo que lo originó');
+        }
+        // Su reverso no llevaría `regularizationPart` y el balance lo contaría
+        // sin contar el original (SPEC 73): se corrige repitiendo la regularización.
+        if (movement.regularizationId) {
+            throw badRequest(
+                'Un movimiento de regularización no se cancela: repite la regularización',
+            );
         }
         if (movement.cancelledAt) {
             throw conflict('El movimiento ya estaba cancelado');

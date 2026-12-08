@@ -268,7 +268,11 @@ export const listInvoiceOptions = async (
     return { items, total: pending.length, truncated: pending.length > max };
 };
 
-export const getInvoice = async (id: string): Promise<InvoiceWithDetails> => {
+/** `fileUrl: false` no firma la URL del archivo (el lote solo necesita el saldo). */
+export const getInvoice = async (
+    id: string,
+    options: { fileUrl?: boolean } = {},
+): Promise<InvoiceWithDetails> => {
     const invoice = await invoicesRepo.getInvoiceById(id);
     if (!invoice) {
         throw notFound('Factura');
@@ -277,7 +281,7 @@ export const getInvoice = async (id: string): Promise<InvoiceWithDetails> => {
     if (!supplier) {
         throw notFound('Proveedor');
     }
-    return enrichInvoice(invoice, supplier, true);
+    return enrichInvoice(invoice, supplier, options.fileUrl ?? true);
 };
 
 export const createInvoice = async (
