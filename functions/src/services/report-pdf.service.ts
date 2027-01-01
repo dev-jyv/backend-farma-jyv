@@ -195,6 +195,14 @@ const buildBranchesSection = (report: SalesReport): string => {
                     <td class="num">${escapeHtml(formatCurrency(services.commissionTotal))}</td>
                     <td class="num">-</td>
                 </tr>
+                <tr>
+                    <td>Comisión por receta completa</td>
+                    <td class="num">-</td>
+                    <td class="num">${escapeHtml(
+        formatCurrency(services.prescriptionCommissionTotal),
+    )}</td>
+                    <td class="num">-</td>
+                </tr>
             </tbody>
         </table>
         <p class="empty">

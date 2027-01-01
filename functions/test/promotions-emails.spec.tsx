@@ -142,7 +142,13 @@ describe('reporte de ventas: promociones por revisar', () => {
         },
         branches: {
             pharmacy: { salesCount: 0, total: 0, share: 0 },
-            services: { salesCount: 0, total: 0, share: 0, commissionTotal: 0 },
+            services: {
+                salesCount: 0,
+                total: 0,
+                share: 0,
+                commissionTotal: 0,
+                prescriptionCommissionTotal: 0,
+            },
         },
         expenses: { total: 0, count: 0, byCategory: [] },
         expenseRows: [],

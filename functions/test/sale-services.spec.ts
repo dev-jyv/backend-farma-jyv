@@ -6,12 +6,13 @@ import * as cashSessionsRepo from '../src/repositories/cash-sessions.repository'
 import * as controlledService from '../src/services/controlled.service';
 import * as pharmacyServicesService from '../src/services/pharmacy-services.service';
 import * as serviceProvidersService from '../src/services/service-providers.service';
+import * as analyticsService from '../src/services/analytics.service';
 import * as salesService from '../src/services/sales.service';
 import * as returnsService from '../src/services/sale-returns.service';
 import * as mercadoPagoService from '../src/services/mercado-pago.service';
 import { createSaleSchema } from '../src/schemas';
 import { toCents } from '../src/utils/taxes';
-import { toTimestamp } from '../src/utils/firestore';
+import { db, toTimestamp } from '../src/utils/firestore';
 import { productItem, productItems, serviceItem, serviceItems } from './sale-item.helpers';
 
 /**
@@ -780,78 +781,96 @@ describe('createSale - comisión por receta completa', () => {
         complete,
     });
 
-    it('5 % por omisión sobre la base sin impuestos; el doctor entra a providerIds', async () => {
+    const montar = async (doctorOverrides: Record<string, unknown> = {}) => {
         const cajero = unique('cajero');
         const producto = await crearProducto({ salePrice: 100 });
-        await surtir(producto.id, 5);
+        await surtir(producto.id, 20);
         const turno = await abrirTurno(cajero);
-        const doctor = await crearDoctor();
-
-        const venta = await salesService.createSale({
-            items: [{ productId: producto.id, quantity: 2 }],
+        const doctor = await crearDoctor(doctorOverrides);
+        const servicio = await crearServicio({ price: 300, commissionRate: 50 });
+        const vender = (
+            prescription: Record<string, unknown>,
+            extra: Record<string, unknown> = {},
+        ) => salesService.createSale({
+            items: [
+                { productId: producto.id, quantity: 2 },
+                { kind: 'service', serviceId: servicio.id, quantity: 1, providerId: doctor.id },
+            ],
             paymentMethod: 'cash',
-            amountReceived: 200,
+            amountReceived: 1000,
             cashSessionId: turno.id,
             cashierId: cajero,
-            prescription: receta(doctor.id),
-        });
+            prescription: prescription as never,
+            ...extra,
+        } as Parameters<typeof salesService.createSale>[0]);
+        return { producto, doctor, servicio, vender };
+    };
 
-        // $200 con IVA 16 % → base 172.41; 5 % = 8.62.
+    it('5 % por omisión sobre el total de la venta, servicios e impuestos incluidos', async () => {
+        const { doctor, vender } = await montar();
+
+        const venta = await vender(receta(doctor.id));
+
+        // $200 de mercancía (con IVA) + $300 de servicio = $500; 5 % = $25.
+        expect(venta.total).toBe(500);
         expect(venta.prescriptionCommission).toEqual({
             providerId: doctor.id,
             providerName: doctor.name,
             rate: 5,
-            base: 172.41,
-            amount: 8.62,
+            base: 500,
+            amount: 25,
         });
         expect(venta.providerIds).toEqual([doctor.id]);
-        // La rama de servicios no cambia.
-        expect(venta.commissionTotal).toBe(0);
+        // La comisión propia del servicio no cambia: 50 % de $300.
+        expect(venta.commissionTotal).toBe(150);
         expect(venta.prescription).toMatchObject({ providerId: doctor.id, complete: true });
     });
 
-    it('usa la tasa del doctor y no cuenta los servicios del ticket', async () => {
-        const cajero = unique('cajero');
-        const producto = await crearProducto({ salePrice: 116 });
-        await surtir(producto.id, 5);
-        const turno = await abrirTurno(cajero);
-        const doctor = await crearDoctor({ prescriptionCommissionRate: 10 });
-        const servicio = await crearServicio({ price: 300 });
+    it('la base es lo cobrado: el descuento se resta antes del 5 %', async () => {
+        const { doctor, vender } = await montar();
 
-        const venta = await salesService.createSale({
-            items: [
-                { productId: producto.id, quantity: 1 },
-                { kind: 'service', serviceId: servicio.id, quantity: 1, providerId: doctor.id },
-            ],
-            paymentMethod: 'cash',
-            amountReceived: 416,
-            cashSessionId: turno.id,
-            cashierId: cajero,
-            prescription: receta(doctor.id),
+        const venta = await vender(receta(doctor.id), { saleDiscountAmount: 50 });
+
+        expect(venta.total).toBe(450);
+        expect(venta.prescriptionCommission).toMatchObject({ base: 450, amount: 22.5 });
+    });
+
+    it('usa la tasa del doctor si tiene la suya', async () => {
+        const { doctor, vender } = await montar({ prescriptionCommissionRate: 10 });
+
+        const venta = await vender(receta(doctor.id));
+
+        expect(venta.prescriptionCommission).toMatchObject({ rate: 10, base: 500, amount: 50 });
+    });
+
+    it('sin servicio en la venta no hay comisión, y la venta no se rechaza', async () => {
+        const { producto, doctor, vender } = await montar();
+
+        const venta = await vender(receta(doctor.id), {
+            items: [{ productId: producto.id, quantity: 2 }],
         });
 
-        expect(venta.prescriptionCommission).toMatchObject({ rate: 10, base: 100, amount: 10 });
-        expect(venta.providerIds).toEqual([doctor.id]);
+        expect(venta.total).toBe(200);
+        expect(venta.prescriptionCommission).toBeNull();
+        expect(venta.providerIds).toEqual([]);
+    });
+
+    it('una venta de solo servicios sí la genera', async () => {
+        const { servicio, doctor, vender } = await montar();
+
+        const venta = await vender(receta(doctor.id), {
+            items: [{
+                kind: 'service', serviceId: servicio.id, quantity: 1, providerId: doctor.id,
+            }],
+        });
+
+        expect(venta.prescriptionCommission).toMatchObject({ base: 300, amount: 15 });
     });
 
     it('sin completa, sin doctor o con el doctor de baja: sin comisión ni rechazo', async () => {
-        const cajero = unique('cajero');
-        const producto = await crearProducto({ salePrice: 100 });
-        await surtir(producto.id, 10);
-        const turno = await abrirTurno(cajero);
-        const doctor = await crearDoctor();
+        const { doctor, vender } = await montar();
         const deBaja = await crearDoctor();
         await serviceProvidersService.updateServiceProvider(deBaja.id, { isActive: false });
-
-        const vender = (prescription: Record<string, unknown>) =>
-            salesService.createSale({
-                items: [{ productId: producto.id, quantity: 1 }],
-                paymentMethod: 'cash',
-                amountReceived: 100,
-                cashSessionId: turno.id,
-                cashierId: cajero,
-                prescription: prescription as never,
-            });
 
         for (const venta of [
             await vender(receta(doctor.id, false)),
@@ -859,8 +878,58 @@ describe('createSale - comisión por receta completa', () => {
             await vender(receta(deBaja.id)),
         ]) {
             expect(venta.prescriptionCommission).toBeNull();
-            expect(venta.providerIds).toEqual([]);
         }
+    });
+
+    it('la comisión cuadra entre reporte por doctor, resumen y corte de servicios', async () => {
+        const { doctor, vender } = await montar();
+        const rango = {
+            from: new Date(Date.now() - 3_600_000).toISOString(),
+            to: new Date(Date.now() + 3_600_000).toISOString(),
+        };
+        const antes = await analyticsService.getServicesSummary(rango);
+        const resumenAntes = await analyticsService.getSalesSummary(rango);
+        await vender(receta(doctor.id));
+        const anulada = await vender(receta(doctor.id));
+        await salesService.voidSale(anulada.id, 'admin-user', 'admin');
+
+        const filtrado = await analyticsService.getCommissionsByProvider({
+            ...rango, providerId: doctor.id,
+        });
+        const todos = await analyticsService.getCommissionsByProvider(rango);
+        const esperado = {
+            servicesCount: 1,
+            base: 300,
+            serviceCommission: 150,
+            prescriptionsCount: 1,
+            prescriptionBase: 500,
+            prescriptionCommission: 25,
+            commissionTotal: 175,
+        };
+        expect(filtrado).toMatchObject(esperado);
+        expect(todos.items.find((item) => item.providerId === doctor.id)).toMatchObject(esperado);
+
+        const despues = await analyticsService.getServicesSummary(rango);
+        expect(despues.prescriptionsCount - antes.prescriptionsCount).toBe(1);
+        expect(despues.prescriptionCommissionTotal - antes.prescriptionCommissionTotal)
+            .toBeCloseTo(25, 2);
+        expect(despues.commissionTotal - antes.commissionTotal).toBeCloseTo(150, 2);
+        const resumen = await analyticsService.getSalesSummary(rango);
+        expect(resumen.services.prescriptionCommissionTotal
+            - resumenAntes.services.prescriptionCommissionTotal).toBeCloseTo(25, 2);
+    });
+
+    it('el resumen de servicios suma la receta de ventas sin servicio (regla previa)', async () => {
+        const { doctor, vender } = await montar();
+        const rango = { from: new Date(Date.now() - 86_400_000).toISOString() };
+        const venta = await vender(receta(doctor.id));
+        const antes = await analyticsService.getServicesSummary(rango);
+        await db().collection('sales').doc(venta.id).update({
+            hasServices: false, servicesTotal: 0, commissionTotal: 0,
+        });
+        const despues = await analyticsService.getServicesSummary(rango);
+        expect(despues.salesCount).toBe(antes.salesCount - 1);
+        expect(despues.prescriptionCommissionTotal).toBe(antes.prescriptionCommissionTotal);
     });
 
     it('el esquema acepta providerId y complete en la receta', () => {

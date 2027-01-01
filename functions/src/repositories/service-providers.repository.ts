@@ -1,3 +1,4 @@
+import { FieldValue } from 'firebase-admin/firestore';
 import { ServiceProvider } from '../types';
 import { notFound } from '../utils/errors';
 import { paginate } from '../utils/pagination';
@@ -78,10 +79,19 @@ export const createServiceProvider = async (
 
 export const updateServiceProvider = async (
     id: string,
-    data: Partial<Omit<ServiceProvider, 'id' | 'createdAt' | 'updatedAt'>>,
+    data: Partial<Omit<
+        ServiceProvider, 'id' | 'createdAt' | 'updatedAt' | 'prescriptionCommissionRate'
+    >> & { prescriptionCommissionRate?: number | null },
 ): Promise<ServiceProvider> => {
     const timestamp = now();
-    await collection().doc(id).update({ ...data, updatedAt: timestamp });
+    await collection().doc(id).update({
+        ...data,
+        // `null` borra el campo: sin tasa propia aplica la de omisión.
+        ...(data.prescriptionCommissionRate === null
+            ? { prescriptionCommissionRate: FieldValue.delete() }
+            : {}),
+        updatedAt: timestamp,
+    });
     const updated = await getServiceProviderById(id);
     if (!updated) {
         throw notFound('Doctor');

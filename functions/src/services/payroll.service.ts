@@ -52,9 +52,13 @@ export interface VariablePayResult {
 }
 
 export interface ServiceCommissionsDetail {
+    /** Solo servicios: las recetas completas van en `prescriptions`. */
     servicesCount: number;
+    /** Neto cobrado por servicios. No incluye la base de las recetas (sería doble conteo). */
     net: number;
+    /** Comisión total a pagar: servicios + recetas completas. */
     commission: number;
+    prescriptions: { count: number; base: number; commission: number };
     byService: Array<{
         serviceId: string;
         serviceName: string;
@@ -72,7 +76,7 @@ export interface ServiceCommissionsDetail {
         net: number;
         commissionRate: number;
         commission: number;
-        /** `prescription` = comisión por receta completa (base sin impuestos de la mercancía). */
+        /** `prescription` = comisión por receta completa (base = total de la venta). */
         kind?: 'service' | 'prescription';
     }>;
 }
@@ -124,6 +128,7 @@ const serviceCommissions = async (ctx: VariablePayContext): Promise<VariablePayR
     let servicesCount = 0;
     let netCents = 0;
     let commissionCents = 0;
+    const prescriptions = { count: 0, baseCents: 0, commissionCents: 0 };
 
     const ordered = [...sales].sort((a, b) =>
         saleBusinessAt(a).toMillis() - saleBusinessAt(b).toMillis());
@@ -133,8 +138,9 @@ const serviceCommissions = async (ctx: VariablePayContext): Promise<VariablePayR
         if (rx && rx.providerId === providerId) {
             const rxNet = toCents(rx.base);
             const rxCommission = toCents(rx.amount);
-            servicesCount += 1;
-            netCents += rxNet;
+            prescriptions.count += 1;
+            prescriptions.baseCents += rxNet;
+            prescriptions.commissionCents += rxCommission;
             commissionCents += rxCommission;
             activeDates.add(getZonedYmd(businessAt.toMillis(), REPORTS_TIME_ZONE));
             lines.push({
@@ -200,6 +206,11 @@ const serviceCommissions = async (ctx: VariablePayContext): Promise<VariablePayR
         servicesCount,
         net: fromCents(netCents),
         commission: fromCents(commissionCents),
+        prescriptions: {
+            count: prescriptions.count,
+            base: fromCents(prescriptions.baseCents),
+            commission: fromCents(prescriptions.commissionCents),
+        },
         byService: [...byService.values()]
             .sort((a, b) => b.commissionCents - a.commissionCents)
             .map((entry) => ({

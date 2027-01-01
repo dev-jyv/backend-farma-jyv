@@ -91,6 +91,8 @@ export interface ReportBranchTotals {
 export interface ReportServicesTotals extends ReportBranchTotals {
     /** Comisión acumulada de los prestadores; es dinero comprometido, no utilidad. */
     commissionTotal: number;
+    /** Comisión por receta completa (% del total de la venta), aparte de la anterior. */
+    prescriptionCommissionTotal: number;
 }
 
 export interface ReportBranches {
@@ -454,6 +456,7 @@ const buildBranches = (sales: Sale[]): ReportBranches => {
     let servicesCents = 0;
     let servicesCount = 0;
     let commissionCents = 0;
+    let prescriptionCents = 0;
     let grossCents = 0;
 
     for (const sale of active) {
@@ -465,6 +468,7 @@ const buildBranches = (sales: Sale[]): ReportBranches => {
         servicesCents += serviceCents;
         pharmacyCents += pharmaCents;
         commissionCents += toCents(sale.commissionTotal ?? 0);
+        prescriptionCents += toCents(sale.prescriptionCommission?.amount ?? 0);
         if (serviceCents > 0) {
             servicesCount += 1;
         }
@@ -484,6 +488,7 @@ const buildBranches = (sales: Sale[]): ReportBranches => {
             total: fromCents(servicesCents),
             share: shareOf(servicesCents, grossCents),
             commissionTotal: fromCents(commissionCents),
+            prescriptionCommissionTotal: fromCents(prescriptionCents),
         },
     };
 };
