@@ -67,7 +67,10 @@ export interface SalesSummaryBranch {
 }
 
 export interface SalesSummaryServicesBranch extends SalesSummaryBranch {
+    /** Comisión de los servicios; no incluye `prescriptionCommissionTotal`. */
     commissionTotal: number;
+    /** Comisión por receta completa (% del total de la venta). */
+    prescriptionCommissionTotal: number;
 }
 
 export interface SalesSummaryReport {
@@ -125,6 +128,7 @@ export const getSalesSummary = async (
     let servicesCents = 0;
     let servicesSalesCount = 0;
     let commissionCents = 0;
+    let prescriptionCommissionCents = 0;
 
     for (const sale of sales) {
         grossCents += toCents(sale.total);
@@ -136,6 +140,7 @@ export const getSalesSummary = async (
         servicesCents += saleServicesCents;
         pharmacyCents += salePharmacyCents;
         commissionCents += toCents(sale.commissionTotal ?? 0);
+        prescriptionCommissionCents += toCents(sale.prescriptionCommission?.amount ?? 0);
         if (saleServicesCents > 0) {
             servicesSalesCount += 1;
         }
@@ -204,6 +209,7 @@ export const getSalesSummary = async (
             total: fromCents(servicesCents),
             share: share(servicesCents, grossCents),
             commissionTotal: fromCents(commissionCents),
+            prescriptionCommissionTotal: fromCents(prescriptionCommissionCents),
         },
     };
 };
@@ -722,11 +728,22 @@ export interface CommissionsReport {
          * (no `taxSummary.base`; la comisión se calcula sobre lo cobrado).
          */
         base: number;
+        /** Comisión solo de los servicios. */
+        serviceCommission: number;
+        /** Recetas completas acreditadas, su base (total de la venta) y su comisión. */
+        prescriptionsCount: number;
+        prescriptionBase: number;
+        prescriptionCommission: number;
+        /** Servicios + recetas completas: lo que se le debe al doctor. */
         commissionTotal: number;
     }>;
     /** Totales generales del periodo, incluido el renglón sin doctor. */
     servicesCount: number;
     base: number;
+    serviceCommission: number;
+    prescriptionsCount: number;
+    prescriptionBase: number;
+    prescriptionCommission: number;
     commissionTotal: number;
 }
 
@@ -746,6 +763,10 @@ const NO_PROVIDER = '__sin_doctor__';
  * `commissionRate > 0` sin exigir quién lo realizó (`requiresPerformer: false`),
  * así que su comisión existe y descartarla haría que el total del reporte no
  * cuadre con el `commissionTotal` de las ventas.
+ *
+ * **Recetas completas**: van en sus propios campos (su base es el total de la
+ * venta, sumarla a `base` contaría dos veces el servicio) y sí entran a
+ * `commissionTotal`, para que cuadre con la nómina del doctor.
  */
 export const getCommissionsByProvider = async (
     filters: PeriodFilters & { providerId?: string },
@@ -759,15 +780,41 @@ export const getCommissionsByProvider = async (
         })
         : await loadPeriodSales(filters);
 
-    const byProvider = new Map<string, {
+    interface ProviderAcc {
         providerId: string | null;
         providerName: string | null;
         servicesCount: number;
         baseCents: number;
-        commissionCents: number;
-    }>();
+        serviceCents: number;
+        prescriptionsCount: number;
+        prescriptionBaseCents: number;
+        prescriptionCents: number;
+    }
+    const emptyAcc = (providerId: string | null, providerName: string | null): ProviderAcc => ({
+        providerId,
+        providerName,
+        servicesCount: 0,
+        baseCents: 0,
+        serviceCents: 0,
+        prescriptionsCount: 0,
+        prescriptionBaseCents: 0,
+        prescriptionCents: 0,
+    });
+    const byProvider = new Map<string, ProviderAcc>();
 
     for (const sale of sales) {
+        const prescription = sale.prescriptionCommission;
+        if (
+            prescription
+            && (!filters.providerId || prescription.providerId === filters.providerId)
+        ) {
+            const entry = byProvider.get(prescription.providerId)
+                ?? emptyAcc(prescription.providerId, prescription.providerName);
+            entry.prescriptionsCount += 1;
+            entry.prescriptionBaseCents += toCents(prescription.base);
+            entry.prescriptionCents += toCents(prescription.amount);
+            byProvider.set(prescription.providerId, entry);
+        }
         for (const item of sale.items.filter(isSaleServiceItem)) {
             // Con filtro por doctor, la venta puede traer partidas de otros
             // doctores: solo cuenta lo del doctor pedido.
@@ -775,44 +822,44 @@ export const getCommissionsByProvider = async (
                 continue;
             }
             const key = item.providerId ?? NO_PROVIDER;
-            const entry = byProvider.get(key) ?? {
-                providerId: item.providerId ?? null,
-                providerName: item.providerName ?? null,
-                servicesCount: 0,
-                baseCents: 0,
-                commissionCents: 0,
-            };
+            const entry = byProvider.get(key)
+                ?? emptyAcc(item.providerId ?? null, item.providerName ?? null);
             entry.servicesCount += item.quantity;
             entry.baseCents += serviceNetCents(item);
-            entry.commissionCents += toCents(item.commissionAmount);
+            entry.serviceCents += toCents(item.commissionAmount);
             byProvider.set(key, entry);
         }
     }
 
-    const items = [...byProvider.values()]
-        .map((entry) => ({
-            providerId: entry.providerId,
-            providerName: entry.providerName,
-            servicesCount: entry.servicesCount,
-            base: fromCents(entry.baseCents),
-            commissionTotal: fromCents(entry.commissionCents),
-        }))
-        .sort((a, b) => b.commissionTotal - a.commissionTotal);
+    const amounts = (entry: ProviderAcc) => ({
+        servicesCount: entry.servicesCount,
+        base: fromCents(entry.baseCents),
+        serviceCommission: fromCents(entry.serviceCents),
+        prescriptionsCount: entry.prescriptionsCount,
+        prescriptionBase: fromCents(entry.prescriptionBaseCents),
+        prescriptionCommission: fromCents(entry.prescriptionCents),
+        commissionTotal: fromCents(entry.serviceCents + entry.prescriptionCents),
+    });
 
-    const totals = [...byProvider.values()].reduce(
-        (acc, entry) => ({
-            servicesCount: acc.servicesCount + entry.servicesCount,
-            baseCents: acc.baseCents + entry.baseCents,
-            commissionCents: acc.commissionCents + entry.commissionCents,
-        }),
-        { servicesCount: 0, baseCents: 0, commissionCents: 0 },
-    );
+    const totals = [...byProvider.values()].reduce((acc, entry) => ({
+        ...acc,
+        servicesCount: acc.servicesCount + entry.servicesCount,
+        baseCents: acc.baseCents + entry.baseCents,
+        serviceCents: acc.serviceCents + entry.serviceCents,
+        prescriptionsCount: acc.prescriptionsCount + entry.prescriptionsCount,
+        prescriptionBaseCents: acc.prescriptionBaseCents + entry.prescriptionBaseCents,
+        prescriptionCents: acc.prescriptionCents + entry.prescriptionCents,
+    }), emptyAcc(null, null));
 
     return {
-        items,
-        servicesCount: totals.servicesCount,
-        base: fromCents(totals.baseCents),
-        commissionTotal: fromCents(totals.commissionCents),
+        items: [...byProvider.values()]
+            .map((entry) => ({
+                providerId: entry.providerId,
+                providerName: entry.providerName,
+                ...amounts(entry),
+            }))
+            .sort((a, b) => b.commissionTotal - a.commissionTotal),
+        ...amounts(totals),
     };
 };
 
@@ -822,7 +869,11 @@ export interface ServicesSummaryReport {
     /** Servicios cobrados: suma de la cantidad de las partidas de servicio. */
     servicesCount: number;
     total: number;
+    /** Comisión de los servicios; no incluye `prescriptionCommissionTotal`. */
     commissionTotal: number;
+    /** Comisión por receta completa (% del total de la venta). */
+    prescriptionCommissionTotal: number;
+    prescriptionsCount: number;
     /** Efectivo que entró al cajón por servicios (regla "servicios primero"). */
     cashTotal: number;
     byType: Array<{
@@ -869,9 +920,17 @@ export const getServicesSummary = async (
     let servicesCount = 0;
     let totalCents = 0;
     let commissionCents = 0;
+    let prescriptionCents = 0;
+    let prescriptionsCount = 0;
     let cashCents = 0;
 
     for (const sale of sales) {
+        // Antes del filtro: la regla anterior acreditaba ventas sin servicio, y
+        // ese importe también se paga (nómina y comisiones por doctor lo suman).
+        if (sale.prescriptionCommission) {
+            prescriptionsCount += 1;
+            prescriptionCents += toCents(sale.prescriptionCommission.amount);
+        }
         const saleServicesCents = toCents(sale.servicesTotal ?? 0);
         if (!sale.hasServices && saleServicesCents === 0) {
             continue;
@@ -895,6 +954,8 @@ export const getServicesSummary = async (
         servicesCount,
         total: fromCents(totalCents),
         commissionTotal: fromCents(commissionCents),
+        prescriptionCommissionTotal: fromCents(prescriptionCents),
+        prescriptionsCount,
         cashTotal: fromCents(cashCents),
         byType: SERVICE_TYPES.map((serviceType) => {
             const entry = byType.get(serviceType)!;

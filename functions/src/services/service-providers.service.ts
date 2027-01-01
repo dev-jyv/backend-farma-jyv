@@ -26,6 +26,8 @@ export interface SyncServiceProvider {
     name: string;
     license?: string;
     defaultCommissionRate?: number;
+    /** Tasa por receta completa; ausente = 5 %. El POS la usa en la vista previa. */
+    prescriptionCommissionRate?: number;
     isActive: boolean;
     /** Cursor del pull incremental (`updatedSince` de la siguiente corrida). */
     updatedAt: Timestamp;
@@ -38,6 +40,9 @@ const toSyncProvider = (provider: ServiceProvider): SyncServiceProvider => ({
     ...(provider.defaultCommissionRate === undefined
         ? {}
         : { defaultCommissionRate: provider.defaultCommissionRate }),
+    ...(provider.prescriptionCommissionRate === undefined
+        ? {}
+        : { prescriptionCommissionRate: provider.prescriptionCommissionRate }),
     isActive: provider.isActive,
     updatedAt: provider.updatedAt,
 });
@@ -87,7 +92,7 @@ export const updateServiceProvider = async (
         name?: string;
         license?: string;
         defaultCommissionRate?: number;
-        prescriptionCommissionRate?: number;
+        prescriptionCommissionRate?: number | null;
         isActive?: boolean;
     },
 ): Promise<ServiceProvider> => {

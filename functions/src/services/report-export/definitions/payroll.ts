@@ -1,5 +1,6 @@
 import { hasPermission } from '../../../constants/permissions';
 import * as paymentsRepo from '../../../repositories/payroll-payments.repository';
+import { PRESCRIPTION_COMMISSION_SERVICE_ID } from '../../payroll.service';
 import { badRequest, forbidden, notFound } from '../../../utils/errors';
 import { amountInWords } from '../../../utils/money-words';
 import { formatLocalDateTime } from '../../../utils/timezone';
@@ -38,11 +39,15 @@ const variableRows = (
 ): ReportRow[] => {
     if (component.type === 'serviceCommissions') {
         const detail = component.detail as {
-            byService?: Array<{ serviceName: string; servicesCount: number; commission: number }>;
+            byService?: Array<{
+                serviceId: string; serviceName: string; servicesCount: number; commission: number;
+            }>;
         };
         return (detail?.byService ?? []).map((service) => ({
             concept: `Comisión: ${service.serviceName}`,
-            detail: `${service.servicesCount} servicio(s)`,
+            detail: service.serviceId === PRESCRIPTION_COMMISSION_SERVICE_ID
+                ? `${service.servicesCount} receta(s)`
+                : `${service.servicesCount} servicio(s)`,
             amount: service.commission,
         }));
     }

@@ -364,7 +364,12 @@ export const SalesReportEmail = ({ report }: SalesReportEmailProps) => {
                                 caption={
                                     `${branches.services.salesCount} con servicios · ` +
                                     `${formatCurrency(branches.services.commissionTotal)} ` +
-                                    'en comisiones'
+                                    'en comisiones' +
+                                    (branches.services.prescriptionCommissionTotal > 0
+                                        ? ' · ' + formatCurrency(
+                                            branches.services.prescriptionCommissionTotal,
+                                        ) + ' por receta completa'
+                                        : '')
                                 }
                                 color={palette.services}
                             />

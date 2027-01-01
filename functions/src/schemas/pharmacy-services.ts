@@ -155,7 +155,8 @@ export const updateServiceProviderSchema = z.object({
     name: providerName.optional(),
     license: licenseSchema.optional(),
     defaultCommissionRate: commissionRateSchema.optional(),
-    prescriptionCommissionRate: commissionRateSchema.optional(),
+    /** `null` borra la tasa propia: vuelve al 5 % por omisión. */
+    prescriptionCommissionRate: commissionRateSchema.nullable().optional(),
     isActive: z.boolean().optional(),
 });
 

@@ -1,5 +1,6 @@
 import * as servicesRepo from '../src/repositories/pharmacy-services.repository';
 import * as providersRepo from '../src/repositories/service-providers.repository';
+import { updateServiceProviderSchema } from '../src/schemas';
 import * as pharmacyServicesService from '../src/services/pharmacy-services.service';
 import * as serviceProvidersService from '../src/services/service-providers.service';
 
@@ -260,6 +261,25 @@ describe('serviceProviders', () => {
         const baja = await serviceProvidersService.deleteServiceProvider(creado.id);
         expect(baja.isActive).toBe(false);
         expect(await providersRepo.getServiceProviderById(creado.id)).not.toBeNull();
+    });
+
+    it('la tasa por receta completa llega al POS y `null` la borra', async () => {
+        const creado = await nuevoDoctor({ prescriptionCommissionRate: 10 });
+        const sincronizado = async () =>
+            (await serviceProvidersService.listServiceProvidersForSync({}))
+                .items.find((item) => item.id === creado.id)!;
+        expect((await sincronizado()).prescriptionCommissionRate).toBe(10);
+
+        const body = updateServiceProviderSchema.parse({ prescriptionCommissionRate: null });
+        await serviceProvidersService.updateServiceProvider(creado.id, body);
+        expect(await sincronizado()).not.toHaveProperty('prescriptionCommissionRate');
+
+        // Omitirla no la toca.
+        await serviceProvidersService.updateServiceProvider(creado.id, {
+            prescriptionCommissionRate: 7,
+        });
+        await serviceProvidersService.updateServiceProvider(creado.id, { name: 'Dra. Eva' });
+        expect((await sincronizado()).prescriptionCommissionRate).toBe(7);
     });
 
     it('404 en doctor inexistente', async () => {

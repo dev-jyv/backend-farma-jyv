@@ -312,7 +312,13 @@ describe('comisiones y ajustes', () => {
 
         expect(period.variable[0]).toMatchObject({ type: 'serviceCommissions', amount: 165 });
         const detail = period.variable[0].detail as payroll.ServiceCommissionsDetail;
-        expect(detail).toMatchObject({ servicesCount: 3, net: 800, commission: 165 });
+        expect(detail).toMatchObject({
+            // Los contadores de servicios no mezclan las recetas: su base ya los incluye.
+            servicesCount: 1,
+            net: 500,
+            commission: 165,
+            prescriptions: { count: 2, base: 300, commission: 15 },
+        });
         const receta = detail.byService.find(
             (entry) => entry.serviceId === payroll.PRESCRIPTION_COMMISSION_SERVICE_ID,
         );

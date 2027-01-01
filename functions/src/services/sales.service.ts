@@ -107,20 +107,23 @@ interface SaleServiceItemInput {
 export const DEFAULT_PRESCRIPTION_COMMISSION_RATE = 5;
 
 /**
- * Comisión por receta completa: tasa del doctor sobre la base **sin impuestos**
- * de las partidas de mercancía (los servicios ya tienen su propia comisión).
- * `null` sin doctor activo o sin mercancía.
+ * Comisión por receta completa: tasa del doctor sobre el **total de la venta**
+ * (lo cobrado: con impuestos, ya con descuentos, mercancía y servicios). Es
+ * aparte de la comisión propia de cada servicio, que no cambia.
+ *
+ * Exige al menos un servicio en la venta. `null` sin servicio, sin doctor activo
+ * o con total en cero: nunca rechaza la venta, que ya se cobró.
  */
 export const prescriptionCommissionFor = (
     provider: Pick<
         ServiceProvider, 'id' | 'name' | 'isActive' | 'prescriptionCommissionRate'
     > | null,
-    productItems: Array<{ taxes?: { base: number } }>,
+    sale: { total: number; hasServices: boolean },
 ): SalePrescriptionCommission | null => {
-    if (!provider?.isActive) {
+    if (!provider?.isActive || !sale.hasServices) {
         return null;
     }
-    const baseCents = productItems.reduce((sum, item) => sum + toCents(item.taxes?.base ?? 0), 0);
+    const baseCents = toCents(sale.total);
     if (baseCents <= 0) {
         return null;
     }
@@ -1508,7 +1511,10 @@ const applySale = async (input: {
     // `saleItems`, no copias: lo que se les escriba sigue viéndose en el documento.
     const productItems = saleItems.filter(isSaleProductItem);
     const serviceItems = saleItems.filter(isSaleServiceItem);
-    const prescriptionCommission = prescriptionCommissionFor(prescriptionProvider, productItems);
+    const prescriptionCommission = prescriptionCommissionFor(prescriptionProvider, {
+        total,
+        hasServices: serviceItems.length > 0,
+    });
 
     // El tope es para el descuento **manual**: el de una promoción lo decidió la
     // gerencia al darla de alta, y un 2x1 (50%) no debe pedir un administrador.

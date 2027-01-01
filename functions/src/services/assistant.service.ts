@@ -141,7 +141,7 @@ const TOOLS: Record<string, ToolDefinition> = {
     commissions: {
         description:
             'Comisiones del periodo por doctor (con `providerId` se acota a uno): servicios ' +
-            'cobrados, importe y comisión.',
+            'cobrados, importe y comisión, más las recetas completas (% del total de la venta).',
         properties: { ...periodProperties, providerId: { type: 'string' } },
         run: (args) => analytics.getCommissionsByProvider(args),
     },

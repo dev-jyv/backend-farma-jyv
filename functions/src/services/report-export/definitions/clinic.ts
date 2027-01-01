@@ -11,7 +11,11 @@ export const comisiones: ReportDefinition = {
         { key: 'doctor', header: 'Médico', type: 'text' },
         { key: 'services', header: 'Servicios', type: 'int', total: true },
         { key: 'base', header: 'Base de comisión', type: 'money', total: true },
-        { key: 'commission', header: 'Comisión', type: 'money', total: true },
+        { key: 'serviceCommission', header: 'Comisión servicios', type: 'money', total: true },
+        { key: 'prescriptions', header: 'Recetas completas', type: 'int', total: true },
+        { key: 'prescriptionBase', header: 'Ventas con receta', type: 'money', total: true },
+        { key: 'prescriptionCommission', header: 'Comisión recetas', type: 'money', total: true },
+        { key: 'commission', header: 'Comisión total', type: 'money', total: true },
     ],
     load: async ({ query, now }) => {
         const range = resolveReportPeriod(query, now);
@@ -23,10 +27,17 @@ export const comisiones: ReportDefinition = {
                 doctor: item.providerName ?? 'Sin doctor asignado',
                 services: item.servicesCount,
                 base: item.base,
+                serviceCommission: item.serviceCommission,
+                prescriptions: item.prescriptionsCount,
+                prescriptionBase: item.prescriptionBase,
+                prescriptionCommission: item.prescriptionCommission,
                 commission: item.commissionTotal,
             })),
             emptyMessage: 'Sin servicios cobrados en el periodo.',
-            notes: ['La comisión se calcula sobre el importe neto cobrado por el servicio.'],
+            notes: [
+                'La comisión de servicios se calcula sobre el importe neto del servicio.',
+                'La de receta completa, sobre el total de la venta (mínimo un servicio).',
+            ],
         };
     },
 };
@@ -52,12 +63,23 @@ export const servicios: ReportDefinition = {
         return {
             subtitle: range.label,
             slug: range.slug,
-            rows: report.byType.map((item) => ({
-                type: SERVICE_TYPE_LABELS[item.serviceType] ?? item.serviceType,
-                services: item.servicesCount,
-                total: item.total,
-                commission: item.commissionTotal,
-            })),
+            rows: [
+                ...report.byType.map((item) => ({
+                    type: SERVICE_TYPE_LABELS[item.serviceType] ?? item.serviceType,
+                    services: item.servicesCount,
+                    total: item.total,
+                    commission: item.commissionTotal,
+                })),
+                // Sin servicios ni cobrado propios: ya están en los renglones de arriba.
+                ...(report.prescriptionsCount > 0
+                    ? [{
+                        type: `Receta completa (${report.prescriptionsCount})`,
+                        services: 0,
+                        total: 0,
+                        commission: report.prescriptionCommissionTotal,
+                    }]
+                    : []),
+            ],
             notes: [
                 `${report.salesCount} ventas cobraron al menos un servicio; entró a caja `
                 + `en efectivo $${report.cashTotal.toFixed(2)} por servicios.`,

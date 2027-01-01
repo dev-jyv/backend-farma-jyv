@@ -450,15 +450,15 @@ export interface SalePrescription {
 }
 
 /**
- * Comisión por receta completa: tasa del doctor (5 % por omisión) sobre la base
- * sin impuestos de las partidas de mercancía. Congelada al registrar la venta.
+ * Comisión por receta completa: tasa del doctor (5 % por omisión) sobre el
+ * total de la venta, que debe llevar al menos un servicio. Congelada al registrarla.
  */
 export interface SalePrescriptionCommission {
     providerId: string;
     providerName: string;
     /** Porcentaje 0..100. */
     rate: number;
-    /** Σ base sin impuestos de las partidas de mercancía. */
+    /** Total cobrado de la venta (con impuestos, mercancía y servicios). */
     base: number;
     amount: number;
 }

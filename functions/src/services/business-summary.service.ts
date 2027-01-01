@@ -137,7 +137,7 @@ interface TimestampLike {
 
 export type SummarySale = Pick<
     Sale,
-    'items' | 'total' | 'paymentMethod' | 'voidedAt' | 'costTotal'
+    'items' | 'prescriptionCommission' | 'total' | 'paymentMethod' | 'voidedAt' | 'costTotal'
 > & {
     createdAt: TimestampLike;
     discountTotal?: number;
@@ -176,7 +176,10 @@ export interface ProviderSummaryLine {
     providerName: string | null;
     units: number;
     revenue: number;
+    /** Servicios + recetas completas. */
     commission: number;
+    /** Parte de `commission` que viene de recetas completas. */
+    prescriptionCommission: number;
 }
 
 /**
@@ -189,7 +192,10 @@ export interface ServicesBlock {
     units: number;
     /** Cobrado por servicios, impuestos incluidos. */
     total: number;
+    /** Servicios + recetas completas. */
     commission: number;
+    /** Parte de `commission` que viene de recetas completas. */
+    prescriptionCommission: number;
     net: number;
     ticketAverage: number;
     topServices: ServiceSummaryLine[];
@@ -273,12 +279,14 @@ export const summarizePeriod = (
     let serviceUnits = 0;
     let serviceNetCents = 0;
     let serviceCommissionCents = 0;
+    let prescriptionCommissionCents = 0;
     const serviceMap = new Map<string, { name: string; units: number; cents: number }>();
     const providerMap = new Map<string, {
         name: string | null;
         units: number;
         cents: number;
         commissionCents: number;
+        prescriptionCents: number;
     }>();
 
     const byDay = new Map<string, {
@@ -344,6 +352,7 @@ export const summarizePeriod = (
                 units: 0,
                 cents: 0,
                 commissionCents: 0,
+                prescriptionCents: 0,
             };
             provider.units += item.quantity;
             provider.cents += netCents;
@@ -352,6 +361,22 @@ export const summarizePeriod = (
         }
         if (saleHasServices) {
             serviceTickets += 1;
+        }
+        const prescription = sale.prescriptionCommission;
+        if (prescription) {
+            const amountCents = toCents(prescription.amount);
+            serviceCommissionCents += amountCents;
+            prescriptionCommissionCents += amountCents;
+            const provider = providerMap.get(prescription.providerId) ?? {
+                name: prescription.providerName,
+                units: 0,
+                cents: 0,
+                commissionCents: 0,
+                prescriptionCents: 0,
+            };
+            provider.commissionCents += amountCents;
+            provider.prescriptionCents += amountCents;
+            providerMap.set(prescription.providerId, provider);
         }
 
         let saleHasUncosted = false;
@@ -417,6 +442,7 @@ export const summarizePeriod = (
             units: serviceUnits,
             total: fromCents(serviceNetCents),
             commission: fromCents(serviceCommissionCents),
+            prescriptionCommission: fromCents(prescriptionCommissionCents),
             net: fromCents(serviceNetCents - serviceCommissionCents),
             ticketAverage: serviceTickets
                 ? fromCents(Math.round(serviceNetCents / serviceTickets))
@@ -439,6 +465,7 @@ export const summarizePeriod = (
                     units: acc.units,
                     revenue: fromCents(acc.cents),
                     commission: fromCents(acc.commissionCents),
+                    prescriptionCommission: fromCents(acc.prescriptionCents),
                 })),
         },
         merchandise: {

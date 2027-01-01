@@ -275,6 +275,26 @@ describe('rama de consultorio y alcance', () => {
         expect(totals.services.topServices[0]).toMatchObject({ serviceId: 's1', share: 100 });
     });
 
+    it('la receta completa suma a la comisión del doctor y baja el neto', () => {
+        const totals = summarizePeriod([
+            sale('2026-10-05T18:00:00.000Z', [line({}), serviceLine()], 216, {
+                pharmacyTotal: 116,
+                servicesTotal: 100,
+                prescriptionCommission: {
+                    providerId: 'd1', providerName: 'Dra. Ana', rate: 5, base: 216, amount: 10.8,
+                },
+            }),
+        ], []);
+
+        expect(totals.services).toMatchObject({
+            total: 100, commission: 50.8, prescriptionCommission: 10.8, net: 49.2,
+        });
+        expect(totals.services.byProvider).toHaveLength(1);
+        expect(totals.services.byProvider[0]).toMatchObject({
+            providerId: 'd1', units: 1, commission: 50.8, prescriptionCommission: 10.8,
+        });
+    });
+
     it('el desglose por día trae el total de cada rama', () => {
         const days = mixed().byDay;
 
